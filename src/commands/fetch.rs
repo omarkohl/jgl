@@ -1389,7 +1389,7 @@ mod tests {
     fn compute_labels_empty() {
         let paths: Vec<PathBuf> = vec![];
         let labels = compute_labels(&paths);
-        assert!(labels.is_empty());
+        assert_eq!(labels, Vec::<String>::new());
     }
 
     // --- idle timeout tests ---
