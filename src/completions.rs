@@ -26,9 +26,11 @@ pub fn write_script(shell: Shell, out: &mut impl Write) -> Result<()> {
     Ok(())
 }
 
-/// Candidates for arguments that select repos: names of groups and repos.
+/// Candidates for arguments that select repos: names of groups and repos
+/// that are not ignored.
 pub fn targets(current: &OsStr) -> Vec<CompletionCandidate> {
-    let config = load_config();
+    let mut config = load_config();
+    config.take_ignored();
     let groups = config.groups().into_iter().map(str::to_owned);
     candidates(groups.chain(labels(&config)), current)
 }

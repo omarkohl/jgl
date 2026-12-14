@@ -518,11 +518,12 @@ pub fn run_with_results(
         return Ok(vec![]);
     }
 
+    let (config, selected) = config.select_active(&opts.targets)?;
+
     // Resolve all paths up front (cheap; avoids per-thread config access)
     // Labels do not depend on the selection, so that they always stay the same
     let labels = config.labels()?;
-    let jobs: Vec<Job> = config
-        .select(&opts.targets)?
+    let jobs: Vec<Job> = selected
         .into_iter()
         .map(|i| {
             let repo = &config.repos[i];
@@ -1107,6 +1108,10 @@ pub fn run(config_path: &Path, opts: &FetchOptions, out: &mut impl Write) -> Res
         )?;
         return Ok(());
     }
+    if opts.targets.is_empty() && config.repos.iter().all(|r| r.ignore) {
+        writeln!(out, "All registered repositories are ignored.")?;
+        return Ok(());
+    }
 
     let runner = ProcessRunner {
         idle_timeout: opts.idle_timeout,
@@ -1333,6 +1338,27 @@ mod tests {
         assert!(String::from_utf8(out)
             .unwrap()
             .contains("No repositories registered"));
+    }
+
+    #[test]
+    fn ignored_repos_are_not_fetched() {
+        let tmp = TempDir::new().unwrap();
+        let config_path = tmp.path().join("config.toml");
+        let ignored = "[[repos]]\npath = \"/old\"\nignore = true\n";
+        std::fs::write(&config_path, ignored).unwrap();
+        let mut out = Vec::new();
+        run(&config_path, &no_rebase(), &mut out).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "All registered repositories are ignored.\n"
+        );
+
+        let text = format!("{ignored}\n[[repos]]\npath = \"/new\"\n");
+        std::fs::write(&config_path, text).unwrap();
+        let runner = FakeRunner::new();
+        let results = run_with_results(&config_path, &runner, &no_rebase(), None).unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].label, "new");
     }
 
     #[test]

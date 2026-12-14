@@ -19,6 +19,10 @@ pub enum Command {
         /// Path to the jj repository
         #[arg(value_hint = ValueHint::DirPath)]
         path: String,
+        /// Ignore the repository, even if it is already registered: all commands skip
+        /// it and `discover` does not offer it. To undo, add it without this option
+        #[arg(long, conflicts_with = "groups")]
+        ignore: bool,
         /// Add the repository to this group, even if it is already registered.
         /// Can be repeated
         #[arg(

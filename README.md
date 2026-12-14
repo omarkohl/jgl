@@ -59,6 +59,10 @@ path = "~/projects/baz"
 remotes = ["origin", "upstream"] # overrides the [fetch] setting for this repo
 rebase_onto = "develop"          # overrides the [fetch] setting for this repo
 
+[[repos]]
+path = "~/projects/old"
+ignore = true          # all commands skip this repo
+
 [fetch]
 remotes = ["*"]        # remotes to fetch from; "*" means all (default: jj decides, usually "origin")
 rebase = true          # rebase after each fetch (default: false)
@@ -87,6 +91,12 @@ fresh SSH process and may prompt for the passphrase repeatedly.
 `jgl discover` searches 3 directory levels deep by default. Use `--depth <n>` to
 change this and `--yes` to skip the confirmation. Additional workspaces
 (`jj workspace add`) are ignored.
+
+### Ignoring repositories
+
+Use `jgl add --ignore <path>` to ignore a repository: it stays in the config with
+`ignore = true`, but all commands skip it and `jgl discover` does not offer it again.
+This also works if it is already registered. Use `jgl add <path>` to stop ignoring it.
 
 ## Shell completions
 

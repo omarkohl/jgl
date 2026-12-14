@@ -19,14 +19,43 @@ impl Config {
         }
         let mut selected = BTreeSet::new();
         for target in targets {
-            selected.extend(self.find(target)?);
+            let found = self.find(target)?;
+            anyhow::ensure!(
+                !found.is_empty(),
+                "no registered repository or group matches: {target}"
+            );
+            selected.extend(found);
         }
         Ok(selected.into_iter().collect())
+    }
+
+    /// Like `select`, but as if the ignored repos were not registered. The indices
+    /// refer to the returned config, which must not be saved.
+    ///
+    /// # Errors
+    /// Returns an error if a target is ambiguous or matches no or only ignored repos.
+    pub fn select_active(mut self, targets: &[String]) -> Result<(Self, Vec<usize>)> {
+        let ignored = Self {
+            repos: self.take_ignored(),
+            ..Default::default()
+        };
+        for target in targets {
+            let only_ignored = self.find(target)?.is_empty()
+                // An ambiguous name is an error, but also a match
+                && ignored.find(target).map_or(true, |found| !found.is_empty());
+            anyhow::ensure!(
+                !only_ignored,
+                "repository is ignored: {target} (use `jgl add <path>` to stop ignoring it)"
+            );
+        }
+        let selected = self.select(targets)?;
+        Ok((self, selected))
     }
 
     /// Find the repos of a group, or one repo by path, name or unambiguous
     /// prefix of its name. The first kind that matches wins. Groups are first
     /// because, unlike repos, they have no second name to avoid a conflict.
+    /// The result is empty if nothing matches.
     fn find(&self, target: &str) -> Result<Vec<usize>> {
         let mut found = self.find_by_group(target);
         if found.is_empty() {
@@ -38,10 +67,6 @@ impl Config {
         if found.is_empty() {
             found = self.find_by_name(target, |name, wanted| name.starts_with(wanted))?;
         }
-        anyhow::ensure!(
-            !found.is_empty(),
-            "no registered repository or group matches: {target}"
-        );
         Ok(found)
     }
 
@@ -276,6 +301,30 @@ mod tests {
             config.groups().into_iter().collect::<Vec<_>>(),
             ["oss", "work"]
         );
+    }
+
+    #[test]
+    fn select_active_skips_ignored_repos() {
+        let select = |targets: &[&str]| {
+            let mut config = config(&["/p1/foo", "/p2/foo", "/p2/bar"]);
+            config.repos[0].ignore = true;
+            config.repos[0].groups = vec!["work".into(), "old".into()];
+            config.repos[2].groups = vec!["work".into()];
+            let targets: Vec<String> = targets.iter().map(|t| (*t).to_owned()).collect();
+            let (config, selected) = config.select_active(&targets)?;
+            // Ignored repos do not make names longer
+            assert_eq!(config.labels()?, ["foo", "bar"]);
+            anyhow::Ok(selected)
+        };
+        assert_eq!(select(&[]).unwrap(), [0, 1]);
+        assert_eq!(select(&["foo"]).unwrap(), [0]);
+        assert_eq!(select(&["work"]).unwrap(), [1]);
+        for ignored in ["/p1/foo", "p1/foo", "old"] {
+            let err = select(&[ignored]).unwrap_err().to_string();
+            assert!(err.contains("is ignored"), "{err}");
+        }
+        let err = select(&["nope"]).unwrap_err().to_string();
+        assert!(err.contains("no registered repository"), "{err}");
     }
 
     #[test]

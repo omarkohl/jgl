@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Ignore repos with `jgl add --ignore <path>` or `ignore = true` in the config. All commands skip them and `jgl discover` does not offer them again
+
 ### Fixed
 
 - `jgl fetch` shows repos without a remote as `no remote` instead of failing

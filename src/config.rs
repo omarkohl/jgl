@@ -32,6 +32,10 @@ pub struct Config {
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq, Clone)]
 pub struct Repo {
     pub path: String,
+    /// Skip this repo in all commands. It stays registered, so that
+    /// `jgl discover` does not offer it again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignore: bool,
     /// Names of the groups the repo belongs to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<String>,
@@ -134,6 +138,31 @@ impl Config {
                 }
             })
             .collect())
+    }
+
+    /// Remove the ignored repos from this config and return them. The result is only
+    /// for reading: saving it would unregister them.
+    pub fn take_ignored(&mut self) -> Vec<Repo> {
+        let (ignored, active) = std::mem::take(&mut self.repos)
+            .into_iter()
+            .partition(|r| r.ignore);
+        self.repos = active;
+        ignored
+    }
+
+    /// Return those of `paths` that do not belong to an ignored repo.
+    ///
+    /// # Errors
+    /// Returns an error if a registered path cannot be resolved.
+    pub fn without_ignored(&self, mut paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
+        let ignored: HashSet<PathBuf> = self
+            .repos
+            .iter()
+            .filter(|r| r.ignore)
+            .map(|r| Ok(identity(&Self::absolute(&r.path)?)))
+            .collect::<Result<_>>()?;
+        paths.retain(|p| !ignored.contains(&identity(p)));
+        Ok(paths)
     }
 
     /// Add a repo path. Validates existence, `.jj` presence, and no duplicates.
@@ -350,6 +379,7 @@ path = "/home/user/bar"
         let config = Config {
             repos: vec![Repo {
                 path: "~/projects/foo".into(),
+                ignore: true,
                 groups: vec!["work".into()],
                 remotes: Some(vec!["origin".into(), "upstream".into()]),
                 rebase: Some(false),

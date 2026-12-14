@@ -28,7 +28,12 @@ pub fn run(
     // Large directories can take a while
     writeln!(out, "Searching {} (depth {max_depth}) ...", root.display())?;
     let found = find_repos(&root, max_depth)?;
+    let all = found.len();
+    let found = config.without_ignored(found)?;
     let total = found.len();
+    if total < all {
+        writeln!(out, "Skipped {} ignored.", all - total)?;
+    }
     let mut joining = config.registered(&found)?;
     joining.retain(|&i| groups.iter().any(|g| !config.repos[i].groups.contains(g)));
     let new = config.unregistered(found)?;
@@ -36,7 +41,8 @@ pub fn run(
 
     if new.is_empty() && joining.is_empty() {
         if total == 0 {
-            writeln!(out, "No jj repositories found.")?;
+            let other = if all > 0 { "other " } else { "" };
+            writeln!(out, "No {other}jj repositories found.")?;
         } else {
             let in_groups = if groups.is_empty() {
                 String::new()
@@ -67,6 +73,12 @@ pub fn run(
     }
     if !assume_yes && !confirm(input, out)? {
         writeln!(out, "Nothing added.")?;
+        if !new.is_empty() {
+            writeln!(
+                out,
+                "Use `jgl add --ignore <path>` to not be asked about a repository again."
+            )?;
+        }
         return Ok(());
     }
 
@@ -273,6 +285,24 @@ mod tests {
         assert_eq!(f.registered(), ["a", "b"]);
         let out = discover("");
         assert!(out.contains("registered and in group work."), "{out}");
+    }
+
+    #[test]
+    fn does_not_offer_ignored_repos() {
+        let f = Fixture::new(&["a", "a/nested"]);
+        let ignore = |repo: &str| {
+            let path = f.root().join(repo);
+            let path = path.to_str().unwrap();
+            crate::commands::add::ignore(&f.config_path(), path, &mut Vec::new()).unwrap();
+        };
+        ignore("a");
+        // Repos below an ignored one are separate
+        let out = f.discover(false, "n\n");
+        assert!(out.contains("Skipped 1 ignored"), "{out}");
+        assert!(out.contains("Found 1 new of 1"), "{out}");
+        ignore("a/nested");
+        let out = f.discover(false, "");
+        assert!(out.contains("No other jj repositories"), "{out}");
     }
 
     #[test]

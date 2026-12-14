@@ -6,7 +6,7 @@ use anyhow::Result;
 use crate::config::Config;
 
 /// Register the repo at `path` and add it to `groups`. With groups, the repo may
-/// already be registered.
+/// already be registered. If it is ignored, stop ignoring it.
 ///
 /// # Errors
 /// Returns an error if the config cannot be loaded or saved, the path is invalid,
@@ -14,7 +14,15 @@ use crate::config::Config;
 pub fn run(config_path: &Path, path: &str, groups: &[String], out: &mut impl Write) -> Result<()> {
     let mut config = Config::load_or_default(config_path)?;
     let mut entries = config.find_by_path(path)?;
-    if entries.is_empty() || groups.is_empty() {
+    let mut unignored = false;
+    for &i in &entries {
+        let repo = &mut config.repos[i];
+        if std::mem::take(&mut repo.ignore) {
+            writeln!(out, "No longer ignoring {}", repo.path)?;
+            unignored = true;
+        }
+    }
+    if entries.is_empty() || (groups.is_empty() && !unignored) {
         let added = config.add_repo(path)?;
         writeln!(out, "Added {added}")?;
         entries = vec![config.repos.len() - 1];
@@ -28,6 +36,25 @@ pub fn run(config_path: &Path, path: &str, groups: &[String], out: &mut impl Wri
         } else if !groups.is_empty() {
             writeln!(out, "{repo} is already in group {groups}")?;
         }
+    }
+    config.save(config_path)
+}
+
+/// Ignore the repo at `path`. Registers it if necessary.
+///
+/// # Errors
+/// Returns an error if the config cannot be loaded or saved, or the path is invalid.
+pub fn ignore(config_path: &Path, path: &str, out: &mut impl Write) -> Result<()> {
+    let mut config = Config::load_or_default(config_path)?;
+    let mut entries = config.find_by_path(path)?;
+    if entries.is_empty() {
+        config.add_repo(path)?;
+        entries = vec![config.repos.len() - 1];
+    }
+    for i in entries {
+        let repo = &mut config.repos[i];
+        repo.ignore = true;
+        writeln!(out, "Ignoring {}", repo.path)?;
     }
     config.save(config_path)
 }
@@ -81,6 +108,31 @@ mod tests {
         assert!(out.contains("already in group oss"), "{out}");
         // Without a group it is still an error
         assert!(add(&[]).is_err());
+    }
+
+    #[test]
+    fn ignore_and_undo() {
+        let tmp = TempDir::new().unwrap();
+        let config_path = tmp.path().join("config.toml");
+        let repo = tmp.path().join("repo");
+        make_jj_repo(&repo);
+        let repo = repo.to_str().unwrap();
+        let repos = || Config::load(&config_path).unwrap().repos;
+
+        // New, and already registered
+        for _ in 0..2 {
+            ignore(&config_path, repo, &mut Vec::new()).unwrap();
+            assert_eq!(repos().len(), 1);
+            assert!(repos()[0].ignore);
+        }
+
+        let mut out = Vec::new();
+        run(&config_path, repo, &[], &mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(out, format!("No longer ignoring {repo}\n"));
+        assert_eq!(repos().len(), 1);
+        assert!(!repos()[0].ignore);
+        assert!(run(&config_path, repo, &[], &mut Vec::new()).is_err());
     }
 
     #[test]

@@ -43,7 +43,10 @@ pub fn run() -> Result<()> {
 
     match cli.command {
         Command::Completions { .. } => unreachable!(),
-        Command::Add { path, groups } => {
+        Command::Add {
+            path, ignore: true, ..
+        } => commands::add::ignore(&config_path, &path, &mut std::io::stdout()),
+        Command::Add { path, groups, .. } => {
             commands::add::run(&config_path, &path, &groups, &mut std::io::stdout())
         }
         Command::Discover {
