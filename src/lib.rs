@@ -2,6 +2,7 @@ pub mod cli;
 pub mod commands;
 pub mod completions;
 pub mod config;
+mod config_edit;
 pub mod targets;
 
 use anyhow::Result;

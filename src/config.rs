@@ -4,6 +4,8 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::config_edit;
+
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FetchConfig {
     /// Names or jj string patterns of the remotes to fetch from. When absent or
@@ -51,14 +53,24 @@ impl Config {
             .with_context(|| format!("failed to parse config at {}", path.display()))
     }
 
+    /// Write the config. Comments and formatting of an existing file are kept.
+    ///
     /// # Errors
-    /// Returns an error if the config directory cannot be created or the file cannot be written.
+    /// Returns an error if the config directory cannot be created, or the existing
+    /// file is invalid or cannot be written.
     pub fn save(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("failed to create config dir {}", parent.display()))?;
         }
-        let content = toml::to_string_pretty(self).context("failed to serialize config")?;
+        let existing = if path.exists() {
+            std::fs::read_to_string(path)
+                .with_context(|| format!("failed to read config at {}", path.display()))?
+        } else {
+            String::new()
+        };
+        let content = config_edit::update(&existing, self)
+            .with_context(|| format!("failed to update config at {}", path.display()))?;
         std::fs::write(path, content)
             .with_context(|| format!("failed to write config to {}", path.display()))
     }
