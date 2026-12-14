@@ -73,6 +73,9 @@ After the results table, `jgl fetch` lists the bookmarks that the fetch and the
 rebase moved, at most 10 per repo. Use `--verbose` to see all of them and the full
 jj output.
 
+Repos without a remote are shown as `no remote`. They are not fetched or rebased,
+and this is not an error.
+
 ### SSH authentication
 
 For SSH remotes, use an SSH agent (`ssh-agent` / `ssh-add`) so the passphrase is

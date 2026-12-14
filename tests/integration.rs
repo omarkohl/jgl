@@ -693,3 +693,36 @@ fn fetch_shows_bookmarks_moved_by_fetch_and_rebase() {
     let second = fetch();
     assert!(!second.contains('→'), "output: {second}");
 }
+
+#[test]
+fn fetch_without_remote_is_not_an_error() {
+    let tmp = TempDir::new().unwrap();
+    let repo = TestRepo::new(tmp.path().join("local"))
+        .with_commit("initial", &[("README.md", "# Hello")])
+        .build();
+    let config_path = tmp.path().join("config.toml");
+    jgl::commands::add::run(
+        &config_path,
+        repo.path().to_str().unwrap(),
+        &[],
+        &mut std::io::sink(),
+    )
+    .unwrap();
+
+    let mut out = Vec::new();
+    jgl::commands::fetch::run(
+        &config_path,
+        &jgl::commands::fetch::FetchOptions {
+            remotes: Some(vec!["origin".to_owned()]),
+            rebase: Some(true),
+            // Would fail, but without a fetch there is no rebase
+            rebase_onto: Some("missing".to_owned()),
+            ..Default::default()
+        },
+        &mut out,
+    )
+    .unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("-=no remote"), "{out}");
+    assert!(out.contains("1 repo: 1 without remote"), "{out}");
+}

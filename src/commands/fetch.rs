@@ -223,6 +223,10 @@ fn bookmark_changes(before: &Bookmarks, after: &Bookmarks) -> Vec<BookmarkChange
 
 /// Abstraction over process spawning so tests can inject a fake runner.
 pub trait CommandRunner: Sync {
+    /// Whether the repo has at least one Git remote.
+    /// # Errors
+    /// Returns an error if the jj command fails.
+    fn has_remotes(&self, dir: &Path) -> Result<bool>;
     /// Fetch from `remotes`, or from the default remotes of jj if it is empty.
     /// Returns the output of jj.
     ///
@@ -254,6 +258,19 @@ pub struct ProcessRunner {
 }
 
 impl CommandRunner for ProcessRunner {
+    fn has_remotes(&self, dir: &Path) -> Result<bool> {
+        let output = std::process::Command::new("jj")
+            .args(["git", "remote", "list", "--ignore-working-copy"])
+            .current_dir(dir)
+            .output()
+            .map_err(|e| anyhow::anyhow!("failed to spawn jj: {e}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            anyhow::bail!("jj git remote list failed in {}: {stderr}", dir.display());
+        }
+        Ok(!output.stdout.trim_ascii().is_empty())
+    }
+
     fn run_jj_fetch(&self, dir: &Path, remotes: &[String]) -> Result<String> {
         let mut cmd = std::process::Command::new("jj");
         cmd.args(["git", "fetch"])
@@ -384,6 +401,8 @@ fn parse_bookmarks(output: &str) -> Bookmarks {
 pub enum FetchStatus {
     Changed,
     Unchanged,
+    /// The repo has no remotes, so there is nothing to fetch.
+    NoRemote,
     TimedOut,
     Failed(String),
 }
@@ -565,7 +584,8 @@ fn process_repo(
         tx.send(ProgressMsg::Finished { index }).ok();
     }
 
-    let rebase_status = if job.rebase {
+    // Without a fetch there is nothing new to rebase onto
+    let rebase_status = if job.rebase && !matches!(status, FetchStatus::NoRemote) {
         do_rebase(runner, job, opts.with_conflicts)
     } else {
         RebaseStatus::Skipped
@@ -593,7 +613,7 @@ fn process_repo(
 }
 
 /// Fetch and return the status, the jj output and the bookmarks before and
-/// after. The bookmarks are missing only if jj cannot list them.
+/// after. The bookmarks are missing if nothing was fetched or jj cannot list them.
 fn do_fetch(
     runner: &impl CommandRunner,
     job: &Job,
@@ -604,6 +624,11 @@ fn do_fetch(
         Ok(bookmarks) => bookmarks,
         Err(e) => return (failed(&e), String::new(), None),
     };
+    match runner.has_remotes(&job.path) {
+        Ok(true) => {}
+        Ok(false) => return (FetchStatus::NoRemote, String::new(), None),
+        Err(e) => return (failed(&e), String::new(), None),
+    }
     let fetched = runner.run_jj_fetch(&job.path, &job.remotes);
     // Also after a failure, because some remotes may have been fetched
     let after = runner.run_jj_bookmarks(&job.path);
@@ -684,6 +709,7 @@ const fn fetch_priority(s: &FetchStatus) -> u8 {
         FetchStatus::TimedOut => 3,
         FetchStatus::Changed => 2,
         FetchStatus::Unchanged => 1,
+        FetchStatus::NoRemote => 0,
     }
 }
 
@@ -708,6 +734,7 @@ const fn fetch_symbol(s: &FetchStatus) -> (char, &'static str) {
         FetchStatus::TimedOut => ('T', "red"),
         FetchStatus::Changed => ('+', "green"),
         FetchStatus::Unchanged => ('·', "dim"),
+        FetchStatus::NoRemote => ('-', "dim"),
     }
 }
 
@@ -748,6 +775,7 @@ const fn fetch_legend_text(c: char) -> &'static str {
         'T' => "timed out",
         '+' => "changed",
         '·' => "unchanged",
+        '-' => "no remote",
         _ => "?",
     }
 }
@@ -756,7 +784,7 @@ const fn fetch_char_color(c: char) -> &'static str {
     match c {
         'E' | 'T' => "red",
         '+' => "green",
-        '·' => "dim",
+        '·' | '-' => "dim",
         _ => "",
     }
 }
@@ -810,7 +838,7 @@ pub fn display_results(
         .max(4);
 
     // Collect seen symbols in priority order
-    let fetch_order = ['E', 'T', '+', '·'];
+    let fetch_order = ['E', 'T', '+', '·', '-'];
     let rebase_order = ['E', '!', 'U', '+', '·'];
 
     let seen_fetch: Vec<char> = {
@@ -951,6 +979,10 @@ pub fn display_results(
         .iter()
         .filter(|r| matches!(r.status, FetchStatus::Unchanged))
         .count();
+    let fetch_no_remote = results
+        .iter()
+        .filter(|r| matches!(r.status, FetchStatus::NoRemote))
+        .count();
     let rebase_unchanged = results
         .iter()
         .filter(|r| matches!(r.rebase_status, RebaseStatus::Unchanged))
@@ -984,6 +1016,9 @@ pub fn display_results(
     }
     if fetch_unchanged > 0 {
         summary_parts.push(format!("{fetch_unchanged} unchanged"));
+    }
+    if fetch_no_remote > 0 {
+        summary_parts.push(format!("{fetch_no_remote} without remote"));
     }
     if rebase_unchanged > 0 {
         summary_parts.push(format!("{rebase_unchanged} rebase no-op"));
@@ -1195,6 +1230,10 @@ mod tests {
     }
 
     impl CommandRunner for FakeRunner {
+        fn has_remotes(&self, _dir: &Path) -> Result<bool> {
+            Ok(true)
+        }
+
         fn run_jj_fetch(&self, dir: &Path, remotes: &[String]) -> Result<String> {
             self.calls
                 .lock()
@@ -1855,6 +1894,10 @@ remotes = ["*"]
     }
 
     impl CommandRunner for SlowRepoRunner {
+        fn has_remotes(&self, _dir: &Path) -> Result<bool> {
+            Ok(true)
+        }
+
         fn run_jj_fetch(&self, dir: &Path, _: &[String]) -> Result<String> {
             let mut fetched = self.fetched.lock().unwrap();
             if dir == self.slow {
