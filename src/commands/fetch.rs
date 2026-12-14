@@ -15,6 +15,10 @@ const PARALLEL_LIMIT: usize = 4;
 /// Default idle timeout for fetch operations (in seconds).
 pub const DEFAULT_IDLE_TIMEOUT_SECS: u64 = 10;
 
+/// One line per remote bookmark target. `git` is jj's pseudo-remote for the
+/// local git repo, so it says nothing about a fetch.
+const REMOTE_BOOKMARK_TEMPLATE: &str = r#"if(remote && remote != "git", name ++ "@" ++ remote ++ " " ++ added_targets.map(|c| c.commit_id()).join(",") ++ "\n")"#;
+
 /// Sentinel error returned when a process is killed due to idle timeout.
 #[derive(Debug)]
 pub struct IdleTimeoutError;
@@ -176,7 +180,7 @@ pub struct ProcessRunner {
 
 impl CommandRunner for ProcessRunner {
     fn run_jj_fetch(&self, dir: &Path) -> Result<FetchOutput> {
-        let refs_before = git_remote_refs(dir)?;
+        let bookmarks_before = remote_bookmarks(dir)?;
 
         let mut cmd = std::process::Command::new("jj");
         cmd.args(["git", "fetch"])
@@ -194,8 +198,7 @@ impl CommandRunner for ProcessRunner {
         };
 
         if output.status.success() {
-            let refs_after = git_remote_refs(dir)?;
-            let changed = refs_before != refs_after;
+            let changed = bookmarks_before != remote_bookmarks(dir)?;
             let raw_output = format!(
                 "{}{}",
                 String::from_utf8_lossy(&output.stdout),
@@ -268,18 +271,28 @@ impl CommandRunner for ProcessRunner {
     }
 }
 
-/// Snapshot the remote-tracking refs in a colocated git repo.
-fn git_remote_refs(dir: &Path) -> Result<String> {
-    let output = std::process::Command::new("git")
+/// Snapshot the remote bookmarks and their targets.
+///
+/// This asks jj instead of git because jj writes `refs/remotes/` only in
+/// colocated repos.
+fn remote_bookmarks(dir: &Path) -> Result<String> {
+    let output = std::process::Command::new("jj")
         .args([
-            "for-each-ref",
-            "--format=%(objectname) %(refname)",
-            "refs/remotes/",
+            "bookmark",
+            "list",
+            "--all-remotes",
+            "--ignore-working-copy",
+            "-T",
+            REMOTE_BOOKMARK_TEMPLATE,
         ])
         .current_dir(dir)
         .output()
-        .map_err(|e| anyhow::anyhow!("failed to run git for-each-ref: {e}"))?;
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+        .map_err(|e| anyhow::anyhow!("failed to spawn jj: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        anyhow::bail!("jj bookmark list failed in {}: {stderr}", dir.display());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 #[derive(Debug)]

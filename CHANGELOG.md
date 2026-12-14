@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `jgl add` with a relative path (e.g. `jgl add .`) stores the absolute path — previously the entry only worked from the directory where it was added. Remove old relative entries from the config and add them again
 - `jgl add` detects duplicates that are registered through a symlink
 - `jgl fetch` no longer panics in debug builds because of an invalid flag definition
+- `jgl fetch` reports changes in non-colocated repos instead of always `unchanged`
 
 ## [1.3.0] - 2026-04-30
 

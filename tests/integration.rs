@@ -539,3 +539,60 @@ fn fetch_disambiguates_same_dirname() {
         "expected team_b/myrepo in {labels:?}"
     );
 }
+
+#[test]
+fn fetch_reports_changes_in_non_colocated_repo() {
+    let tmp = TempDir::new().unwrap();
+    let origin = TestRepo::new(tmp.path().join("origin_repo"))
+        .with_remote("origin")
+        .with_commit("initial", &[("a.txt", "a")])
+        .build();
+
+    let repo = tmp.path().join("plain");
+    let output = origin.run_jj(&[
+        "git",
+        "clone",
+        "--no-colocate",
+        origin.remote_path("origin").to_str().unwrap(),
+        repo.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "clone failed: {output:?}");
+    assert!(!repo.join(".git").exists());
+
+    let config_path = tmp.path().join("config.toml");
+    jgl::commands::add::run(&config_path, repo.to_str().unwrap(), &mut std::io::sink()).unwrap();
+
+    let clone = origin.clone_as(tmp.path().join("clone"));
+    clone.commit("feat: new", &[("new.txt", "x")]);
+    clone.push("origin");
+
+    let idle_timeout =
+        std::time::Duration::from_secs(jgl::commands::fetch::DEFAULT_IDLE_TIMEOUT_SECS);
+    let fetch = || {
+        jgl::commands::fetch::run_with_results(
+            &config_path,
+            &jgl::commands::fetch::ProcessRunner { idle_timeout },
+            &jgl::commands::fetch::FetchOptions {
+                verbose: false,
+                rebase: false,
+                with_conflicts: false,
+                idle_timeout,
+            },
+            None,
+        )
+        .unwrap()
+        .remove(0)
+        .status
+    };
+
+    let first = fetch();
+    assert!(
+        matches!(first, jgl::commands::fetch::FetchStatus::Changed),
+        "got {first:?}"
+    );
+    let second = fetch();
+    assert!(
+        matches!(second, jgl::commands::fetch::FetchStatus::Unchanged),
+        "got {second:?}"
+    );
+}
