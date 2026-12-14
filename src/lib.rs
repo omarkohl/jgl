@@ -36,6 +36,14 @@ pub fn run() -> Result<()> {
     match cli.command {
         Command::Completions { .. } => unreachable!(),
         Command::Add { path } => commands::add::run(&config_path, &path, &mut std::io::stdout()),
+        Command::Discover { path, depth, yes } => commands::discover::run(
+            &config_path,
+            &path,
+            depth,
+            yes,
+            &mut std::io::stdin().lock(),
+            &mut std::io::stdout(),
+        ),
         Command::List => commands::list::run(&config_path, &mut std::io::stdout()),
         Command::Remove { path } => {
             commands::remove::run(&config_path, &path, &mut std::io::stdout())

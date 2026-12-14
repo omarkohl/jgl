@@ -898,7 +898,7 @@ pub fn run(config_path: &Path, opts: &FetchOptions, out: &mut impl Write) -> Res
     if config.repos.is_empty() {
         writeln!(
             out,
-            "No repositories registered. Use `jgl add <path>` to add one."
+            "No repositories registered. Use `jgl add <path>` or `jgl discover <dir>` to add some."
         )?;
         return Ok(());
     }

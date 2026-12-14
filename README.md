@@ -26,10 +26,11 @@ cargo build --release
 ## Usage
 
 ```sh
-jgl add <path>    # register a jj repository
-jgl remove <path> # unregister a repository (keeps its files)
-jgl list          # list registered repositories
-jgl fetch         # run `jj git fetch` in all registered repos
+jgl add <path>     # register a jj repository
+jgl discover [dir] # find repositories in a directory recursively and add them after confirmation
+jgl remove <path>  # unregister a repository (keeps its files)
+jgl list           # list registered repositories
+jgl fetch          # run `jj git fetch` in all registered repos
 ```
 
 Config is stored at `~/.config/jgl/config.toml` (Linux/XDG) or the platform equivalent:
@@ -54,6 +55,12 @@ CLI flags override config: `--rebase`/`--no-rebase`, `--with-conflicts`/`--witho
 For SSH remotes, use an SSH agent (`ssh-agent` / `ssh-add`) so the passphrase is
 unlocked once and reused across all repos. Without an agent, each fetch spawns a
 fresh SSH process and may prompt for the passphrase repeatedly.
+
+### Discovering repositories
+
+`jgl discover` searches 3 directory levels deep by default. Use `--depth <n>` to
+change this and `--yes` to skip the confirmation. Additional workspaces
+(`jj workspace add`) are ignored.
 
 ## Shell completions
 

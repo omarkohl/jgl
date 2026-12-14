@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -73,6 +74,42 @@ impl Config {
         }
     }
 
+    /// Expand `~` and make the path absolute.
+    ///
+    /// # Errors
+    /// Returns an error if the home or current directory cannot be determined.
+    pub fn absolute(path: &str) -> Result<PathBuf> {
+        absolute_path(&Self::resolve_path(path)?)
+    }
+
+    /// Return those of `paths` that are not registered yet. Paths that are not
+    /// valid UTF-8 are skipped with a warning because the config cannot store them.
+    ///
+    /// # Errors
+    /// Returns an error if a registered path cannot be resolved.
+    pub fn unregistered(&self, paths: Vec<PathBuf>) -> Result<Vec<String>> {
+        let registered: HashSet<PathBuf> = self
+            .repos
+            .iter()
+            .map(|r| Ok(identity(&Self::absolute(&r.path)?)))
+            .collect::<Result<_>>()?;
+
+        Ok(paths
+            .into_iter()
+            .filter(|p| !registered.contains(&identity(p)))
+            .filter_map(|p| match p.into_os_string().into_string() {
+                Ok(path) => Some(path),
+                Err(raw) => {
+                    eprintln!(
+                        "warning: skipped, path is not valid UTF-8: {}",
+                        raw.to_string_lossy()
+                    );
+                    None
+                }
+            })
+            .collect())
+    }
+
     /// Add a repo path. Validates existence, `.jj` presence, and no duplicates.
     ///
     /// Relative paths are stored as absolute paths, because the config must not
@@ -81,7 +118,7 @@ impl Config {
     /// # Errors
     /// Returns an error if the path does not exist, is not a jj repository, or is already registered.
     pub fn add_repo(&mut self, path: &str) -> Result<String> {
-        let resolved = absolute_path(&Self::resolve_path(path)?)?;
+        let resolved = Self::absolute(path)?;
 
         if !resolved.exists() {
             anyhow::bail!("path does not exist: {}", resolved.display());
@@ -124,12 +161,12 @@ impl Config {
     /// # Errors
     /// Returns an error if no entry points to `path`.
     pub fn remove_repo(&mut self, path: &str) -> Result<Vec<Repo>> {
-        let target = identity(&absolute_path(&Self::resolve_path(path)?)?);
+        let target = identity(&Self::absolute(path)?);
 
         let mut kept = Vec::new();
         let mut removed = Vec::new();
         for repo in &self.repos {
-            let resolved = absolute_path(&Self::resolve_path(&repo.path)?)?;
+            let resolved = Self::absolute(&repo.path)?;
             if identity(&resolved) == target {
                 removed.push(repo.clone());
             } else {

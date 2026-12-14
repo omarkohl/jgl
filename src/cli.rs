@@ -1,6 +1,8 @@
 use clap::{Parser, Subcommand};
 use clap_complete::Shell;
 
+use crate::commands::discover::DEFAULT_DEPTH;
+
 #[derive(Parser)]
 #[command(name = "jgl", version, about = "Multi-repo manager for jujutsu (jj)")]
 pub struct Cli {
@@ -14,6 +16,18 @@ pub enum Command {
     Add {
         /// Path to the jj repository
         path: String,
+    },
+    /// Find jj repositories in a directory and add them after confirmation
+    Discover {
+        /// Directory to search recursively
+        #[arg(default_value = ".")]
+        path: String,
+        /// How many directory levels below PATH to search; 0 checks only PATH itself
+        #[arg(short, long, default_value_t = DEFAULT_DEPTH)]
+        depth: usize,
+        /// Add the repositories without confirmation
+        #[arg(short, long)]
+        yes: bool,
     },
     /// Generate shell completions
     Completions { shell: Shell },
