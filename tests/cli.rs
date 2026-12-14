@@ -87,6 +87,34 @@ fn jgl_in(dir: &std::path::Path, config_home: &std::path::Path) -> Command {
 
 #[cfg(unix)]
 #[test]
+fn add_relative_path_is_stored_absolute() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let config_home = root.join("config");
+    for name in ["a", "b"] {
+        std::fs::create_dir_all(root.join(name).join(".jj")).unwrap();
+    }
+
+    for path in [".", "../b"] {
+        jgl_in(&root.join("a"), &config_home)
+            .args(["add", path])
+            .assert()
+            .success();
+    }
+
+    let config = jgl::config::Config::load(&config_home.join("jgl/config.toml")).unwrap();
+    let paths: Vec<_> = config.repos.iter().map(|r| r.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            root.join("a").to_str().unwrap(),
+            root.join("b").to_str().unwrap()
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn fetch_accepts_opposing_flags() {
     let tmp = TempDir::new().unwrap();
     for flags in [

@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -75,10 +75,13 @@ impl Config {
 
     /// Add a repo path. Validates existence, `.jj` presence, and no duplicates.
     ///
+    /// Relative paths are stored as absolute paths, because the config must not
+    /// depend on the directory `jgl` is run from. Returns the stored path.
+    ///
     /// # Errors
     /// Returns an error if the path does not exist, is not a jj repository, or is already registered.
-    pub fn add_repo(&mut self, path: &str) -> Result<()> {
-        let resolved = Self::resolve_path(path)?;
+    pub fn add_repo(&mut self, path: &str) -> Result<String> {
+        let resolved = absolute_path(&Self::resolve_path(path)?)?;
 
         if !resolved.exists() {
             anyhow::bail!("path does not exist: {}", resolved.display());
@@ -99,11 +102,33 @@ impl Config {
             }
         }
 
+        // Keep `~` and absolute paths exactly as the user wrote them
+        let stored = if Self::resolve_path(path)?.is_absolute() {
+            path.to_owned()
+        } else {
+            resolved
+                .to_str()
+                .with_context(|| format!("path is not valid UTF-8: {}", resolved.display()))?
+                .to_owned()
+        };
+
         self.repos.push(Repo {
-            path: path.to_owned(),
+            path: stored.clone(),
         });
-        Ok(())
+        Ok(stored)
     }
+}
+
+/// Make `path` absolute. Symlinks are kept unless the path contains `..`, which
+/// cannot be removed correctly without resolving them.
+fn absolute_path(path: &Path) -> Result<PathBuf> {
+    let absolute = std::path::absolute(path)
+        .with_context(|| format!("failed to make path absolute: {}", path.display()))?;
+    if absolute.components().any(|c| c == Component::ParentDir) {
+        // A missing path is reported by the caller
+        return Ok(absolute.canonicalize().unwrap_or(absolute));
+    }
+    Ok(absolute)
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -219,5 +244,15 @@ path = "/home/user/bar"
         let mut config = Config::default();
         config.add_repo(repo.to_str().unwrap()).unwrap();
         assert_eq!(config.repos.len(), 1);
+    }
+
+    #[test]
+    fn add_repo_keeps_absolute_path_verbatim() {
+        let tmp = TempDir::new().unwrap();
+        make_jj_repo(tmp.path());
+        let path = tmp.path().to_str().unwrap();
+
+        let mut config = Config::default();
+        assert_eq!(config.add_repo(path).unwrap(), path);
     }
 }

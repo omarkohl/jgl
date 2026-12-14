@@ -9,9 +9,9 @@ use crate::config::Config;
 /// Returns an error if the config cannot be loaded, the path is invalid, or the config cannot be saved.
 pub fn run(config_path: &Path, path: &str, out: &mut impl Write) -> Result<()> {
     let mut config = Config::load_or_default(config_path)?;
-    config.add_repo(path)?;
+    let added = config.add_repo(path)?;
     config.save(config_path)?;
-    writeln!(out, "Added {path}")?;
+    writeln!(out, "Added {added}")?;
     Ok(())
 }
 
