@@ -29,7 +29,7 @@ pub enum Command {
         #[arg(long, overrides_with = "rebase")]
         no_rebase: bool,
         /// Keep rebase even if it introduces conflicts (overrides config)
-        #[arg(long, overrides_with = "no_with_conflicts")]
+        #[arg(long, overrides_with = "without_conflicts")]
         with_conflicts: bool,
         /// Undo rebase if it introduces conflicts (overrides config)
         #[arg(long, overrides_with = "with_conflicts")]
@@ -39,4 +39,15 @@ pub enum Command {
         #[arg(long)]
         idle_timeout: Option<u64>,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn cli_definition_is_valid() {
+        Cli::command().debug_assert();
+    }
 }

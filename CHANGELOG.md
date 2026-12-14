@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `jgl fetch` no longer panics in debug builds because of an invalid flag definition
+
 ## [1.3.0] - 2026-04-30
 
 Version jump from v0.5.x to v1.3.0 to signal production readiness. v1.0.0 was skipped as it can paradoxically look unfinished.

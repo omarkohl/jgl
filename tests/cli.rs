@@ -76,3 +76,28 @@ fn fetch_with_no_config_succeeds() {
     )
     .unwrap();
 }
+
+/// Run the real binary with an isolated config, from inside `dir`.
+#[cfg(unix)]
+fn jgl_in(dir: &std::path::Path, config_home: &std::path::Path) -> Command {
+    let mut cmd = jgl();
+    cmd.current_dir(dir).env("XDG_CONFIG_HOME", config_home);
+    cmd
+}
+
+#[cfg(unix)]
+#[test]
+fn fetch_accepts_opposing_flags() {
+    let tmp = TempDir::new().unwrap();
+    for flags in [
+        ["--rebase", "--no-rebase"],
+        ["--with-conflicts", "--without-conflicts"],
+        ["--without-conflicts", "--with-conflicts"],
+    ] {
+        jgl_in(tmp.path(), tmp.path())
+            .arg("fetch")
+            .args(flags)
+            .assert()
+            .success();
+    }
+}
