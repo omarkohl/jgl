@@ -33,6 +33,12 @@ pub fn targets(current: &OsStr) -> Vec<CompletionCandidate> {
     candidates(groups.chain(labels(&config)), current)
 }
 
+/// Candidates for arguments that name a group.
+pub fn groups(current: &OsStr) -> Vec<CompletionCandidate> {
+    let config = load_config();
+    candidates(config.groups().into_iter().map(str::to_owned), current)
+}
+
 /// Candidates for arguments that name one repo: names of repos and directories.
 pub fn repos_and_dirs(current: &OsStr) -> Vec<CompletionCandidate> {
     let mut candidates = candidates(labels(&load_config()), current);

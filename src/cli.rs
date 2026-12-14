@@ -1,3 +1,4 @@
+use clap::builder::NonEmptyStringValueParser;
 use clap::{Parser, Subcommand, ValueHint};
 use clap_complete::{ArgValueCompleter, Shell};
 
@@ -18,6 +19,16 @@ pub enum Command {
         /// Path to the jj repository
         #[arg(value_hint = ValueHint::DirPath)]
         path: String,
+        /// Add the repository to this group, even if it is already registered.
+        /// Can be repeated
+        #[arg(
+            short,
+            long = "group",
+            value_name = "GROUP",
+            value_parser = NonEmptyStringValueParser::new(),
+            add = ArgValueCompleter::new(completions::groups)
+        )]
+        groups: Vec<String>,
     },
     /// Find jj repositories in a directory and add them after confirmation
     Discover {
@@ -30,6 +41,16 @@ pub enum Command {
         /// Add the repositories without confirmation
         #[arg(short, long)]
         yes: bool,
+        /// Add all repositories found to this group, also those that are already
+        /// registered. Can be repeated
+        #[arg(
+            short,
+            long = "group",
+            value_name = "GROUP",
+            value_parser = NonEmptyStringValueParser::new(),
+            add = ArgValueCompleter::new(completions::groups)
+        )]
+        groups: Vec<String>,
     },
     /// Generate shell completions
     Completions { shell: Shell },

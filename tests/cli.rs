@@ -52,7 +52,13 @@ fn add_valid_repo_updates_config() {
     std::fs::create_dir_all(repo.join(".jj")).unwrap();
 
     let config_path = tmp.path().join("config.toml");
-    jgl::commands::add::run(&config_path, repo.to_str().unwrap(), &mut std::io::sink()).unwrap();
+    jgl::commands::add::run(
+        &config_path,
+        repo.to_str().unwrap(),
+        &[],
+        &mut std::io::sink(),
+    )
+    .unwrap();
 
     let config = jgl::config::Config::load(&config_path).unwrap();
     assert_eq!(config.repos.len(), 1);

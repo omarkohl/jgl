@@ -167,6 +167,34 @@ impl Config {
         Ok(stored)
     }
 
+    /// Add the repo at index `i` to `groups`. Returns `false` if it was already
+    /// in all of them.
+    pub fn join_groups(&mut self, i: usize, groups: &[String]) -> bool {
+        let joined = &mut self.repos[i].groups;
+        let before = joined.len();
+        for group in groups {
+            if !joined.contains(group) {
+                joined.push(group.clone());
+            }
+        }
+        joined.len() > before
+    }
+
+    /// Indices of the repos that are registered for one of `paths`.
+    ///
+    /// # Errors
+    /// Returns an error if a registered path cannot be resolved.
+    pub fn registered(&self, paths: &[PathBuf]) -> Result<Vec<usize>> {
+        let wanted: HashSet<PathBuf> = paths.iter().map(|p| identity(p)).collect();
+        let mut found = Vec::new();
+        for (i, repo) in self.repos.iter().enumerate() {
+            if wanted.contains(&identity(&Self::absolute(&repo.path)?)) {
+                found.push(i);
+            }
+        }
+        Ok(found)
+    }
+
     /// Indices of all entries that point to `path`, which does not have to exist.
     ///
     /// # Errors

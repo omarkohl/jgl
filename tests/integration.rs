@@ -18,6 +18,7 @@ fn add_real_jj_repo_registers_in_config() {
     jgl::commands::add::run(
         &config_path,
         repo.path().to_str().unwrap(),
+        &[],
         &mut std::io::sink(),
     )
     .unwrap();
@@ -39,6 +40,7 @@ fn add_repo_with_remote_registers_correctly() {
     jgl::commands::add::run(
         &config_path,
         repo.path().to_str().unwrap(),
+        &[],
         &mut std::io::sink(),
     )
     .unwrap();
@@ -64,6 +66,7 @@ fn fetch_pulls_commits_pushed_by_clone() {
     jgl::commands::add::run(
         &config_path,
         repo.path().to_str().unwrap(),
+        &[],
         &mut std::io::sink(),
     )
     .unwrap();
@@ -110,12 +113,14 @@ fn fetch_multiple_repos_all_updated() {
     jgl::commands::add::run(
         &config_path,
         repo_a.path().to_str().unwrap(),
+        &[],
         &mut std::io::sink(),
     )
     .unwrap();
     jgl::commands::add::run(
         &config_path,
         repo_b.path().to_str().unwrap(),
+        &[],
         &mut std::io::sink(),
     )
     .unwrap();
@@ -156,6 +161,7 @@ fn fetch_fails_when_repo_is_deleted() {
     jgl::commands::add::run(
         &config_path,
         repo.path().to_str().unwrap(),
+        &[],
         &mut std::io::sink(),
     )
     .unwrap();
@@ -183,6 +189,7 @@ fn fetch_fails_when_remote_is_deleted() {
     jgl::commands::add::run(
         &config_path,
         repo.path().to_str().unwrap(),
+        &[],
         &mut std::io::sink(),
     )
     .unwrap();
@@ -219,12 +226,14 @@ fn fetch_continues_after_partial_failure() {
     jgl::commands::add::run(
         &config_path,
         repo_a.path().to_str().unwrap(),
+        &[],
         &mut std::io::sink(),
     )
     .unwrap();
     jgl::commands::add::run(
         &config_path,
         repo_b.path().to_str().unwrap(),
+        &[],
         &mut std::io::sink(),
     )
     .unwrap();
@@ -271,12 +280,14 @@ fn fetch_result_shows_changed_and_unchanged() {
     jgl::commands::add::run(
         &config_path,
         repo_a.path().to_str().unwrap(),
+        &[],
         &mut std::io::sink(),
     )
     .unwrap();
     jgl::commands::add::run(
         &config_path,
         repo_b.path().to_str().unwrap(),
+        &[],
         &mut std::io::sink(),
     )
     .unwrap();
@@ -327,6 +338,7 @@ fn fetch_labels_repos_by_dirname() {
     jgl::commands::add::run(
         &config_path,
         repo_a.path().to_str().unwrap(),
+        &[],
         &mut std::io::sink(),
     )
     .unwrap();
@@ -365,6 +377,7 @@ fn fetch_rebase_fails_when_working_change_on_immutable_not_in_main() {
     jgl::commands::add::run(
         &config_path,
         repo.path().to_str().unwrap(),
+        &[],
         &mut std::io::sink(),
     )
     .unwrap();
@@ -447,12 +460,14 @@ fn fetch_disambiguates_same_dirname() {
     jgl::commands::add::run(
         &config_path,
         repo_a.path().to_str().unwrap(),
+        &[],
         &mut std::io::sink(),
     )
     .unwrap();
     jgl::commands::add::run(
         &config_path,
         repo_b.path().to_str().unwrap(),
+        &[],
         &mut std::io::sink(),
     )
     .unwrap();
@@ -500,7 +515,13 @@ fn fetch_reports_changes_in_non_colocated_repo() {
     assert!(!repo.join(".git").exists());
 
     let config_path = tmp.path().join("config.toml");
-    jgl::commands::add::run(&config_path, repo.to_str().unwrap(), &mut std::io::sink()).unwrap();
+    jgl::commands::add::run(
+        &config_path,
+        repo.to_str().unwrap(),
+        &[],
+        &mut std::io::sink(),
+    )
+    .unwrap();
 
     let clone = origin.clone_as(tmp.path().join("clone"));
     clone.commit("feat: new", &[("new.txt", "x")]);
@@ -651,7 +672,7 @@ fn fetch_shows_bookmarks_moved_by_fetch_and_rebase() {
 
     let config_path = tmp.path().join("config.toml");
     let path = repo.path().to_str().unwrap();
-    jgl::commands::add::run(&config_path, path, &mut std::io::sink()).unwrap();
+    jgl::commands::add::run(&config_path, path, &[], &mut std::io::sink()).unwrap();
     let fetch = || {
         let opts = jgl::commands::fetch::FetchOptions {
             rebase: Some(true),

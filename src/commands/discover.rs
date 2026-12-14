@@ -9,6 +9,7 @@ use crate::config::Config;
 pub const DEFAULT_DEPTH: usize = 3;
 
 /// Find unregistered jj repos below `root` and register them after confirmation.
+/// With `groups`, add all repos found to them, also those already registered.
 ///
 /// # Errors
 /// Returns an error if `root` cannot be read, the config cannot be loaded or
@@ -18,6 +19,7 @@ pub fn run(
     root: &str,
     max_depth: usize,
     assume_yes: bool,
+    groups: &[String],
     input: &mut impl BufRead,
     out: &mut impl Write,
 ) -> Result<()> {
@@ -27,15 +29,23 @@ pub fn run(
     writeln!(out, "Searching {} (depth {max_depth}) ...", root.display())?;
     let found = find_repos(&root, max_depth)?;
     let total = found.len();
+    let mut joining = config.registered(&found)?;
+    joining.retain(|&i| groups.iter().any(|g| !config.repos[i].groups.contains(g)));
     let new = config.unregistered(found)?;
+    let group_names = groups.join(", ");
 
-    if new.is_empty() {
+    if new.is_empty() && joining.is_empty() {
         if total == 0 {
             writeln!(out, "No jj repositories found.")?;
         } else {
+            let in_groups = if groups.is_empty() {
+                String::new()
+            } else {
+                format!(" and in group {group_names}")
+            };
             writeln!(
                 out,
-                "All {total} repositories found are already registered."
+                "All {total} repositories found are already registered{in_groups}."
             )?;
         }
         return Ok(());
@@ -45,7 +55,16 @@ pub fn run(
     for path in &new {
         writeln!(out, "  {path}")?;
     }
+    if !joining.is_empty() {
+        writeln!(out, "Already registered, but not in group {group_names}:")?;
+        for &i in &joining {
+            writeln!(out, "  {}", config.repos[i].path)?;
+        }
+    }
 
+    if !assume_yes && !groups.is_empty() {
+        writeln!(out, "All of them will be in group {group_names}.")?;
+    }
     if !assume_yes && !confirm(input, out)? {
         writeln!(out, "Nothing added.")?;
         return Ok(());
@@ -53,9 +72,18 @@ pub fn run(
 
     for path in &new {
         config.add_repo(path)?;
+        config.join_groups(config.repos.len() - 1, groups);
+    }
+    for &i in &joining {
+        config.join_groups(i, groups);
     }
     config.save(config_path)?;
-    writeln!(out, "Added {}.", new.len())?;
+    if groups.is_empty() {
+        writeln!(out, "Added {}.", new.len())?;
+    } else {
+        let total = new.len() + joining.len();
+        writeln!(out, "Added {total} to group {group_names}.")?;
+    }
     Ok(())
 }
 
@@ -152,6 +180,7 @@ mod tests {
                 self.root().to_str().unwrap(),
                 max_depth,
                 assume_yes,
+                &[],
                 &mut answer.as_bytes(),
                 &mut out,
             )
@@ -210,6 +239,43 @@ mod tests {
     }
 
     #[test]
+    fn groups_apply_to_new_and_registered_repos() {
+        let f = Fixture::new(&["a", "b"]);
+        let mut config = Config::default();
+        config
+            .add_repo(f.root().join("a").to_str().unwrap())
+            .unwrap();
+        config.save(&f.config_path()).unwrap();
+        let discover = |answer: &str| {
+            let mut out = Vec::new();
+            run(
+                &f.config_path(),
+                f.root().to_str().unwrap(),
+                DEFAULT_DEPTH,
+                false,
+                &["work".to_owned()],
+                &mut answer.as_bytes(),
+                &mut out,
+            )
+            .unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let members = || {
+            let repos = Config::load(&f.config_path()).unwrap().repos;
+            repos.iter().filter(|r| r.groups == ["work"]).count()
+        };
+
+        discover("n\n");
+        assert_eq!(members(), 0);
+        let out = discover("y\n");
+        assert!(out.contains("Added 2 to group work."), "{out}");
+        assert_eq!(members(), 2);
+        assert_eq!(f.registered(), ["a", "b"]);
+        let out = discover("");
+        assert!(out.contains("registered and in group work."), "{out}");
+    }
+
+    #[test]
     fn skips_additional_workspaces() {
         let f = Fixture::new(&["main"]);
         let workspace = f.root().join("workspace/.jj");
@@ -237,6 +303,7 @@ mod tests {
             root.to_str().unwrap(),
             DEFAULT_DEPTH,
             true,
+            &[],
             &mut std::io::empty(),
             &mut Vec::new(),
         )
