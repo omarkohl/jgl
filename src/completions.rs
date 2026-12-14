@@ -26,26 +26,40 @@ pub fn write_script(shell: Shell, out: &mut impl Write) -> Result<()> {
     Ok(())
 }
 
-/// Candidates for arguments that select registered repos.
+/// Candidates for arguments that select repos: names of groups and repos.
 pub fn targets(current: &OsStr) -> Vec<CompletionCandidate> {
-    // There is no good way to report errors while the user types
-    let names = load_config().and_then(|config| config.labels());
+    let config = load_config();
+    let groups = config.groups().into_iter().map(str::to_owned);
+    candidates(groups.chain(labels(&config)), current)
+}
+
+/// Candidates for arguments that name one repo: names of repos and directories.
+pub fn repos_and_dirs(current: &OsStr) -> Vec<CompletionCandidate> {
+    let mut candidates = candidates(labels(&load_config()), current);
+    candidates.extend(PathCompleter::dir().complete(current));
+    candidates
+}
+
+fn candidates(
+    names: impl IntoIterator<Item = String>,
+    current: &OsStr,
+) -> Vec<CompletionCandidate> {
     let current = current.to_string_lossy();
     names
-        .unwrap_or_default()
         .into_iter()
         .filter(|name| name.starts_with(&*current))
         .map(CompletionCandidate::new)
         .collect()
 }
 
-/// Like [`targets`], but also offers directories.
-pub fn targets_and_dirs(current: &OsStr) -> Vec<CompletionCandidate> {
-    let mut candidates = targets(current);
-    candidates.extend(PathCompleter::dir().complete(current));
-    candidates
+// Errors are ignored because there is no good way to report them while the user types
+
+fn load_config() -> Config {
+    crate::config_path()
+        .and_then(|path| Config::load_or_default(&path))
+        .unwrap_or_default()
 }
 
-fn load_config() -> Result<Config> {
-    Config::load_or_default(&crate::config_path()?)
+fn labels(config: &Config) -> Vec<String> {
+    config.labels().unwrap_or_default()
 }

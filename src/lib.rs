@@ -51,7 +51,9 @@ pub fn run() -> Result<()> {
             &mut std::io::stdin().lock(),
             &mut std::io::stdout(),
         ),
-        Command::List => commands::list::run(&config_path, &mut std::io::stdout()),
+        Command::List { targets } => {
+            commands::list::run(&config_path, &targets, &mut std::io::stdout())
+        }
         Command::Remove { target } => {
             commands::remove::run(&config_path, &target, &mut std::io::stdout())
         }

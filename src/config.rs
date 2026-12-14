@@ -30,6 +30,9 @@ pub struct Config {
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq, Clone)]
 pub struct Repo {
     pub path: String,
+    /// Names of the groups the repo belongs to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
     /// Overrides `remotes` in `[fetch]` for this repo.
     pub remotes: Option<Vec<String>>,
     /// Overrides `rebase` in `[fetch]` for this repo.
@@ -289,6 +292,7 @@ path = "/home/user/bar"
         let config = Config {
             repos: vec![Repo {
                 path: "~/projects/foo".into(),
+                groups: vec!["work".into()],
                 remotes: Some(vec!["origin".into(), "upstream".into()]),
                 rebase: Some(false),
                 rebase_onto: Some("develop".into()),

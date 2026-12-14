@@ -31,17 +31,20 @@ jgl discover [dir] # find repositories in a directory recursively and add them a
 jgl remove <repo>  # unregister a repository (keeps its files)
 jgl list           # list registered repositories
 jgl fetch          # run `jj git fetch` in all registered repos
-jgl fetch <repo>…  # the same, but only in these repos
+jgl fetch <repo>…  # the same, but only in these repos or groups
 ```
 
 `<repo>` is a path or a name: the directory name, with parent directories if needed
-(`foo`, `work/foo`). `jgl fetch` also accepts an unambiguous prefix of the name.
+(`foo`, `parent/foo`). `jgl fetch` and `jgl list` also accept the name of a group
+or an unambiguous prefix of a repo name. If a group and a repo have the same name,
+the group is used.
 
 Config is stored at `~/.config/jgl/config.toml` (Linux/XDG) or the platform equivalent:
 
 ```toml
 [[repos]]
 path = "~/projects/foo"
+groups = ["work"]      # for example for `jgl fetch work`
 
 [[repos]]
 path = "~/projects/bar"
@@ -80,7 +83,7 @@ change this and `--yes` to skip the confirmation. Additional workspaces
 
 ## Shell completions
 
-The completions include the names of the registered repos.
+The completions include the names of the registered repos and groups.
 
 ```sh
 # bash

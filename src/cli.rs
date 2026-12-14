@@ -35,9 +35,9 @@ pub enum Command {
     Completions { shell: Shell },
     /// Run `jj git fetch` in all or some registered repositories
     Fetch {
-        /// Repositories to fetch, all by default. Each is a path, a name such as
-        /// `foo` or `work/foo`, or an unambiguous prefix of a name
-        #[arg(value_name = "REPO", add = ArgValueCompleter::new(completions::targets))]
+        /// Repositories to fetch, all by default. Each is a group, a path, a name
+        /// such as `foo` or `parent/foo`, or an unambiguous prefix of a name
+        #[arg(value_name = "REPO|GROUP", add = ArgValueCompleter::new(completions::targets))]
         targets: Vec<String>,
         /// Show full jj output for each repository
         #[arg(short, long)]
@@ -63,14 +63,18 @@ pub enum Command {
         #[arg(long)]
         idle_timeout: Option<u64>,
     },
-    /// List all registered repositories, one path per line
-    List,
+    /// List all or some registered repositories, one path per line
+    List {
+        /// Repositories to list, all by default; see `jgl fetch --help`
+        #[arg(value_name = "REPO|GROUP", add = ArgValueCompleter::new(completions::targets))]
+        targets: Vec<String>,
+    },
     /// Remove a repository from the config (does not delete any files)
     Remove {
         /// Path (does not have to exist anymore) or full name of the repository
         #[arg(
             value_name = "REPO",
-            add = ArgValueCompleter::new(completions::targets_and_dirs)
+            add = ArgValueCompleter::new(completions::repos_and_dirs)
         )]
         target: String,
     },

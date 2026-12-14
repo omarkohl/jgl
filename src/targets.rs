@@ -24,9 +24,14 @@ impl Config {
         Ok(selected.into_iter().collect())
     }
 
-    /// Find a repo by path, name or unambiguous prefix of its name.
+    /// Find the repos of a group, or one repo by path, name or unambiguous
+    /// prefix of its name. The first kind that matches wins. Groups are first
+    /// because, unlike repos, they have no second name to avoid a conflict.
     fn find(&self, target: &str) -> Result<Vec<usize>> {
-        let mut found = self.find_by_path(target)?;
+        let mut found = self.find_by_group(target);
+        if found.is_empty() {
+            found = self.find_by_path(target)?;
+        }
         if found.is_empty() {
             found = self.find_by_name(target, |name, wanted| name == wanted)?;
         }
@@ -35,9 +40,27 @@ impl Config {
         }
         anyhow::ensure!(
             !found.is_empty(),
-            "no registered repository matches: {target}"
+            "no registered repository or group matches: {target}"
         );
         Ok(found)
+    }
+
+    fn find_by_group(&self, group: &str) -> Vec<usize> {
+        self.repos
+            .iter()
+            .enumerate()
+            .filter(|(_, repo)| repo.groups.iter().any(|g| g == group))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Names of all groups, sorted and without duplicates.
+    pub fn groups(&self) -> BTreeSet<&str> {
+        self.repos
+            .iter()
+            .flat_map(|repo| &repo.groups)
+            .map(String::as_str)
+            .collect()
     }
 
     /// Find a repo by path or full name. The result is empty if nothing matches.
@@ -233,8 +256,26 @@ mod tests {
         }
         // Parents must match in full
         for unknown in ["repo", "p/my-repo", "", "p3/other"] {
-            assert!(error(unknown).contains("no registered repository matches"));
+            assert!(error(unknown).contains("no registered repository or group matches"));
         }
+    }
+
+    #[test]
+    fn select_by_group() {
+        let mut config = config(&["/p/foo", "/p/work", "/p/bar", "/p/working"]);
+        config.repos[0].groups = vec!["work".into(), "oss".into()];
+        config.repos[2].groups = vec!["work".into()];
+
+        assert_eq!(select(&config, &["work"]).unwrap(), [0, 2]);
+        assert_eq!(select(&config, &["oss", "working"]).unwrap(), [0, 3]);
+        // The repo with the same name as a group is still available
+        assert_eq!(select(&config, &["p/work"]).unwrap(), [1]);
+        // Only full group names match
+        assert!(select(&config, &["os"]).is_err());
+        assert_eq!(
+            config.groups().into_iter().collect::<Vec<_>>(),
+            ["oss", "work"]
+        );
     }
 
     #[test]

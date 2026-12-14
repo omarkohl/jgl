@@ -399,7 +399,7 @@ pub enum RebaseStatus {
 }
 
 pub struct FetchOptions {
-    /// Paths or names of the repos to fetch; empty for all.
+    /// Groups, paths or names of the repos to fetch; empty for all.
     pub targets: Vec<String>,
     pub verbose: bool,
     /// Overrides the config of all repos if set.

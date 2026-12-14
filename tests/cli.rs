@@ -212,6 +212,29 @@ fn fetch_unknown_repo_fails() {
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "no registered repository matches: nope",
+            "no registered repository or group matches: nope",
         ));
+}
+
+#[cfg(unix)]
+#[test]
+fn groups_can_be_listed_and_completed() {
+    let tmp = TempDir::new().unwrap();
+    std::fs::create_dir_all(tmp.path().join("jgl")).unwrap();
+    std::fs::write(
+        tmp.path().join("jgl/config.toml"),
+        "[[repos]]\npath = \"/a/foo\"\ngroups = [\"work\"]\n[[repos]]\npath = \"/a/bar\"\n",
+    )
+    .unwrap();
+    jgl_in(tmp.path(), tmp.path())
+        .args(["list", "work"])
+        .assert()
+        .success()
+        .stdout("/a/foo\n");
+    jgl_in(tmp.path(), tmp.path())
+        .env("COMPLETE", "fish")
+        .args(["--", "jgl", "fetch", "w"])
+        .assert()
+        .success()
+        .stdout(predicate::str::starts_with("work"));
 }
