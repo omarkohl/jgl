@@ -1,10 +1,12 @@
 pub mod cli;
 pub mod commands;
+pub mod completions;
 pub mod config;
+pub mod targets;
 
 use anyhow::Result;
 use clap::{CommandFactory, Parser};
-use clap_complete::generate;
+use clap_complete::CompleteEnv;
 use etcetera::{choose_app_strategy, AppStrategy, AppStrategyArgs};
 
 use std::time::Duration;
@@ -25,11 +27,15 @@ const fn flag_pair(cli_true: bool, cli_false: bool) -> Option<bool> {
 /// # Errors
 /// Returns an error if argument parsing fails or the subcommand returns an error.
 pub fn run() -> Result<()> {
+    // Handles the calls of the completion scripts; must run before any output
+    CompleteEnv::with_factory(Cli::command)
+        .var(completions::ENV_VAR)
+        .complete();
+
     let cli = Cli::parse();
 
     if let Command::Completions { shell } = cli.command {
-        generate(shell, &mut Cli::command(), "jgl", &mut std::io::stdout());
-        return Ok(());
+        return completions::write_script(shell, &mut std::io::stdout());
     }
 
     let config_path = config_path()?;
@@ -46,10 +52,11 @@ pub fn run() -> Result<()> {
             &mut std::io::stdout(),
         ),
         Command::List => commands::list::run(&config_path, &mut std::io::stdout()),
-        Command::Remove { path } => {
-            commands::remove::run(&config_path, &path, &mut std::io::stdout())
+        Command::Remove { target } => {
+            commands::remove::run(&config_path, &target, &mut std::io::stdout())
         }
         Command::Fetch {
+            targets,
             verbose,
             rebase,
             no_rebase,
@@ -68,6 +75,7 @@ pub fn run() -> Result<()> {
             commands::fetch::run(
                 &config_path,
                 &commands::fetch::FetchOptions {
+                    targets,
                     verbose,
                     rebase: flag_pair(rebase || rebase_onto.is_some(), no_rebase),
                     rebase_onto,

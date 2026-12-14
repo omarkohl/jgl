@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `jgl discover [dir]` finds all jj repositories in a directory recursively (3 levels deep, see `--depth`) and adds the new ones after confirmation (`--yes` skips the question)
 - `jgl list` prints all registered repositories
+- `jgl fetch` accepts paths, names or unambiguous name prefixes of the repos to fetch. `jgl remove` accepts names too (#4)
+- Shell completions offer the names of registered repos (#4)
 - Set `rebase` per repo in the config to override the global setting (#8)
 - Choose the branch to rebase onto with `--rebase-onto` or `rebase_onto` in the config, globally or per repo (#6)
 - Fetch from several remotes with `remotes` in the config, globally or per repo (#7)

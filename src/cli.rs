@@ -1,7 +1,8 @@
-use clap::{Parser, Subcommand};
-use clap_complete::Shell;
+use clap::{Parser, Subcommand, ValueHint};
+use clap_complete::{ArgValueCompleter, Shell};
 
 use crate::commands::discover::DEFAULT_DEPTH;
+use crate::completions;
 
 #[derive(Parser)]
 #[command(name = "jgl", version, about = "Multi-repo manager for jujutsu (jj)")]
@@ -15,12 +16,13 @@ pub enum Command {
     /// Add a repository to the config
     Add {
         /// Path to the jj repository
+        #[arg(value_hint = ValueHint::DirPath)]
         path: String,
     },
     /// Find jj repositories in a directory and add them after confirmation
     Discover {
         /// Directory to search recursively
-        #[arg(default_value = ".")]
+        #[arg(default_value = ".", value_hint = ValueHint::DirPath)]
         path: String,
         /// How many directory levels below PATH to search; 0 checks only PATH itself
         #[arg(short, long, default_value_t = DEFAULT_DEPTH)]
@@ -31,8 +33,12 @@ pub enum Command {
     },
     /// Generate shell completions
     Completions { shell: Shell },
-    /// Run `jj git fetch` in all registered repositories
+    /// Run `jj git fetch` in all or some registered repositories
     Fetch {
+        /// Repositories to fetch, all by default. Each is a path, a name such as
+        /// `foo` or `work/foo`, or an unambiguous prefix of a name
+        #[arg(value_name = "REPO", add = ArgValueCompleter::new(completions::targets))]
+        targets: Vec<String>,
         /// Show full jj output for each repository
         #[arg(short, long)]
         verbose: bool,
@@ -61,8 +67,12 @@ pub enum Command {
     List,
     /// Remove a repository from the config (does not delete any files)
     Remove {
-        /// Path to the jj repository; it does not have to exist anymore
-        path: String,
+        /// Path (does not have to exist anymore) or full name of the repository
+        #[arg(
+            value_name = "REPO",
+            add = ArgValueCompleter::new(completions::targets_and_dirs)
+        )]
+        target: String,
     },
 }
 

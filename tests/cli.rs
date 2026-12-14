@@ -163,3 +163,55 @@ fn remove_relative_path_updates_config() {
         .stdout("");
     assert!(repo.join(".jj").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn completions_offer_registered_repos() {
+    let tmp = TempDir::new().unwrap();
+    std::fs::create_dir_all(tmp.path().join("jgl")).unwrap();
+    std::fs::write(
+        tmp.path().join("jgl/config.toml"),
+        "[[repos]]\npath = \"/a/foo\"\n[[repos]]\npath = \"/b/foo\"\n[[repos]]\npath = \"/b/bar\"\n",
+    )
+    .unwrap();
+    for command in ["fetch", "remove"] {
+        for (current, expected) in [("", "a/foo\nb/foo\nbar"), ("b", "b/foo\nbar")] {
+            jgl_in(tmp.path(), tmp.path())
+                .env("COMPLETE", "fish")
+                .args(["--", "jgl", command, current])
+                .assert()
+                .success()
+                .stdout(predicate::str::starts_with(expected));
+        }
+    }
+}
+
+#[test]
+fn completion_scripts_for_all_shells() {
+    for shell in ["bash", "elvish", "fish", "powershell", "zsh"] {
+        jgl()
+            .args(["completions", shell])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("COMPLETE"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn fetch_unknown_repo_fails() {
+    let tmp = TempDir::new().unwrap();
+    std::fs::create_dir_all(tmp.path().join("jgl")).unwrap();
+    std::fs::write(
+        tmp.path().join("jgl/config.toml"),
+        "[[repos]]\npath = \"/a/foo\"\n",
+    )
+    .unwrap();
+    jgl_in(tmp.path(), tmp.path())
+        .args(["fetch", "nope"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "no registered repository matches: nope",
+        ));
+}

@@ -1,6 +1,6 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{IsTerminal, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -399,6 +399,8 @@ pub enum RebaseStatus {
 }
 
 pub struct FetchOptions {
+    /// Paths or names of the repos to fetch; empty for all.
+    pub targets: Vec<String>,
     pub verbose: bool,
     /// Overrides the config of all repos if set.
     pub rebase: Option<bool>,
@@ -411,6 +413,7 @@ pub struct FetchOptions {
 impl Default for FetchOptions {
     fn default() -> Self {
         Self {
+            targets: vec![],
             verbose: false,
             rebase: None,
             rebase_onto: None,
@@ -475,71 +478,11 @@ pub struct FetchResult {
     pub rebase_status: RebaseStatus,
 }
 
-/// Compute the minimum unique path suffix for each entry (using `/` as separator).
-///
-/// Each label uses just the last directory component unless two or more paths share
-/// the same suffix, in which case more leading components are added until all labels
-/// are distinct.
-fn compute_labels(paths: &[PathBuf]) -> Vec<String> {
-    if paths.is_empty() {
-        return vec![];
-    }
-
-    // Normal components only (skip root, prefix, etc.)
-    let components: Vec<Vec<String>> = paths
-        .iter()
-        .map(|p| {
-            p.components()
-                .filter_map(|c| match c {
-                    Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
-                    _ => None,
-                })
-                .collect()
-        })
-        .collect();
-
-    let mut depths = vec![1usize; paths.len()];
-
-    loop {
-        let labels: Vec<String> = components
-            .iter()
-            .zip(depths.iter())
-            .map(|(comps, &d)| {
-                let start = comps.len().saturating_sub(d);
-                comps[start..].join("/")
-            })
-            .collect();
-
-        // Find indices that share a label with another index
-        let mut label_to_indices: HashMap<&str, Vec<usize>> = HashMap::new();
-        for (i, label) in labels.iter().enumerate() {
-            label_to_indices.entry(label.as_str()).or_default().push(i);
-        }
-
-        let mut changed = false;
-        for indices in label_to_indices.values() {
-            if indices.len() > 1 {
-                for &i in indices {
-                    let max_depth = components[i].len();
-                    if depths[i] < max_depth {
-                        depths[i] += 1;
-                        changed = true;
-                    }
-                }
-            }
-        }
-
-        if !changed {
-            return labels;
-        }
-    }
-}
-
 /// Fetch all repos and return per-repo results. Never returns `Err` from individual
 /// fetch failures — those are captured in `FetchResult::status`.
 ///
 /// # Errors
-/// Returns `Err` only if the config cannot be loaded.
+/// Returns `Err` only if the config cannot be loaded or a target does not select a repo.
 pub fn run_with_results(
     config_path: &Path,
     runner: &impl CommandRunner,
@@ -553,19 +496,17 @@ pub fn run_with_results(
     }
 
     // Resolve all paths up front (cheap; avoids per-thread config access)
-    let paths: Vec<PathBuf> = config
-        .repos
-        .iter()
-        .map(|r| Config::resolve_path(&r.path))
-        .collect::<Result<_>>()?;
-    let labels = compute_labels(&paths);
+    // Labels do not depend on the selection, so that they always stay the same
+    let labels = config.labels()?;
     let jobs: Vec<Job> = config
-        .repos
-        .iter()
-        .zip(paths)
-        .zip(labels)
-        .map(|((repo, path), label)| Job::new(repo, path, label, opts, &config.fetch))
-        .collect();
+        .select(&opts.targets)?
+        .into_iter()
+        .map(|i| {
+            let repo = &config.repos[i];
+            let path = Config::resolve_path(&repo.path)?;
+            Ok(Job::new(repo, path, labels[i].clone(), opts, &config.fetch))
+        })
+        .collect::<Result<_>>()?;
 
     // Each worker takes the next repo as soon as it is free, so one slow repo
     // does not delay the others.
@@ -1115,7 +1056,8 @@ pub fn display_details(
 }
 
 /// # Errors
-/// Returns an error if the config cannot be loaded or any fetch or rebase fails.
+/// Returns an error if the config cannot be loaded, a target does not select a
+/// repo, or any fetch or rebase fails.
 pub fn run(config_path: &Path, opts: &FetchOptions, out: &mut impl Write) -> Result<()> {
     let config = Config::load_or_default(config_path)?;
 
@@ -1732,62 +1674,6 @@ remotes = ["*"]
                 "unexpected remotes for {path}"
             );
         }
-    }
-
-    // --- label tests ---
-
-    #[test]
-    fn compute_labels_uses_dirname() {
-        let paths = vec![
-            PathBuf::from("/home/user/projects/foo"),
-            PathBuf::from("/home/user/work/bar"),
-        ];
-        let labels = compute_labels(&paths);
-        assert_eq!(labels, vec!["foo".to_owned(), "bar".to_owned()]);
-    }
-
-    #[test]
-    fn compute_labels_disambiguates_same_dirname() {
-        let paths = vec![
-            PathBuf::from("/home/user/projects/myrepo"),
-            PathBuf::from("/home/user/work/myrepo"),
-        ];
-        let labels = compute_labels(&paths);
-        assert_eq!(
-            labels,
-            vec!["projects/myrepo".to_owned(), "work/myrepo".to_owned()]
-        );
-    }
-
-    #[test]
-    fn compute_labels_three_level_disambiguation() {
-        let paths = vec![
-            PathBuf::from("/a/shared/parent/myrepo"),
-            PathBuf::from("/b/shared/parent/myrepo"),
-        ];
-        let labels = compute_labels(&paths);
-        // depth must reach 4 before the labels become unique
-        assert_eq!(
-            labels,
-            vec![
-                "a/shared/parent/myrepo".to_owned(),
-                "b/shared/parent/myrepo".to_owned()
-            ]
-        );
-    }
-
-    #[test]
-    fn compute_labels_single_repo() {
-        let paths = vec![PathBuf::from("/home/user/projects/jgl")];
-        let labels = compute_labels(&paths);
-        assert_eq!(labels, vec!["jgl".to_owned()]);
-    }
-
-    #[test]
-    fn compute_labels_empty() {
-        let paths: Vec<PathBuf> = vec![];
-        let labels = compute_labels(&paths);
-        assert_eq!(labels, Vec::<String>::new());
     }
 
     // --- idle timeout tests ---

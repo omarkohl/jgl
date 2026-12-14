@@ -143,11 +143,8 @@ impl Config {
         }
 
         // Duplicate check: compare resolved forms
-        for existing in &self.repos {
-            let existing_resolved = Self::resolve_path(&existing.path)?;
-            if identity(&existing_resolved) == identity(&resolved) {
-                anyhow::bail!("repository already registered: {path}");
-            }
+        if !self.find_by_path(path)?.is_empty() {
+            anyhow::bail!("repository already registered: {path}");
         }
 
         // Keep `~` and absolute paths exactly as the user wrote them
@@ -167,27 +164,45 @@ impl Config {
         Ok(stored)
     }
 
-    /// Remove all entries that point to `path` and return them. The path does
-    /// not have to exist, so that deleted repos can be removed.
+    /// Indices of all entries that point to `path`, which does not have to exist.
     ///
     /// # Errors
-    /// Returns an error if no entry points to `path`.
-    pub fn remove_repo(&mut self, path: &str) -> Result<Vec<Repo>> {
+    /// Returns an error if a path cannot be resolved.
+    pub fn find_by_path(&self, path: &str) -> Result<Vec<usize>> {
+        // An empty path is an error in `std::path::absolute`
+        if path.is_empty() {
+            return Ok(vec![]);
+        }
         let target = identity(&Self::absolute(path)?);
+        let mut found = Vec::new();
+        for (i, repo) in self.repos.iter().enumerate() {
+            if identity(&Self::absolute(&repo.path)?) == target {
+                found.push(i);
+            }
+        }
+        Ok(found)
+    }
+
+    /// Remove a repo by path or name and return its entries. The path does not
+    /// have to exist, so that deleted repos can be removed. A prefix of the name
+    /// is not enough, because a typo must not remove a different repo.
+    ///
+    /// # Errors
+    /// Returns an error if no repo matches or the name is ambiguous.
+    pub fn remove_repo(&mut self, target: &str) -> Result<Vec<Repo>> {
+        let found = self.find_exact(target)?;
+        if found.is_empty() {
+            anyhow::bail!("repository not registered: {target}");
+        }
 
         let mut kept = Vec::new();
         let mut removed = Vec::new();
-        for repo in &self.repos {
-            let resolved = Self::absolute(&repo.path)?;
-            if identity(&resolved) == target {
-                removed.push(repo.clone());
+        for (i, repo) in std::mem::take(&mut self.repos).into_iter().enumerate() {
+            if found.contains(&i) {
+                removed.push(repo);
             } else {
-                kept.push(repo.clone());
+                kept.push(repo);
             }
-        }
-
-        if removed.is_empty() {
-            anyhow::bail!("repository not registered: {path}");
         }
         self.repos = kept;
         Ok(removed)
@@ -398,6 +413,24 @@ path = "/home/user/bar"
         };
         config.remove_repo(&format!("{home}/jgl-missing")).unwrap();
         assert_eq!(config.repos, vec![]);
+    }
+
+    #[test]
+    fn remove_repo_by_name_needs_the_full_name() {
+        let mut config = Config {
+            repos: ["/gone/foo-bar", "/gone/baz"]
+                .map(|p| Repo {
+                    path: p.into(),
+                    ..Default::default()
+                })
+                .to_vec(),
+            ..Default::default()
+        };
+        let err = config.remove_repo("foo").unwrap_err();
+        assert!(err.to_string().contains("not registered"));
+        config.remove_repo("foo-bar").unwrap();
+        assert_eq!(config.repos.len(), 1);
+        assert_eq!(config.repos[0].path, "/gone/baz");
     }
 
     #[test]

@@ -28,10 +28,14 @@ cargo build --release
 ```sh
 jgl add <path>     # register a jj repository
 jgl discover [dir] # find repositories in a directory recursively and add them after confirmation
-jgl remove <path>  # unregister a repository (keeps its files)
+jgl remove <repo>  # unregister a repository (keeps its files)
 jgl list           # list registered repositories
 jgl fetch          # run `jj git fetch` in all registered repos
+jgl fetch <repo>…  # the same, but only in these repos
 ```
+
+`<repo>` is a path or a name: the directory name, with parent directories if needed
+(`foo`, `work/foo`). `jgl fetch` also accepts an unambiguous prefix of the name.
 
 Config is stored at `~/.config/jgl/config.toml` (Linux/XDG) or the platform equivalent:
 
@@ -75,6 +79,8 @@ change this and `--yes` to skip the confirmation. Additional workspaces
 (`jj workspace add`) are ignored.
 
 ## Shell completions
+
+The completions include the names of the registered repos.
 
 ```sh
 # bash
