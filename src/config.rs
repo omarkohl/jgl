@@ -97,7 +97,7 @@ impl Config {
         // Duplicate check: compare resolved forms
         for existing in &self.repos {
             let existing_resolved = Self::resolve_path(&existing.path)?;
-            if existing_resolved == resolved {
+            if identity(&existing_resolved) == identity(&resolved) {
                 anyhow::bail!("repository already registered: {path}");
             }
         }
@@ -129,6 +129,11 @@ fn absolute_path(path: &Path) -> Result<PathBuf> {
         return Ok(absolute.canonicalize().unwrap_or(absolute));
     }
     Ok(absolute)
+}
+
+/// Path to compare repos by. Sees through symlinks if the path exists.
+fn identity(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -254,5 +259,20 @@ path = "/home/user/bar"
 
         let mut config = Config::default();
         assert_eq!(config.add_repo(path).unwrap(), path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn add_repo_duplicate_via_symlink_rejected() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        let link = tmp.path().join("link");
+        make_jj_repo(&repo);
+        std::os::unix::fs::symlink(&repo, &link).unwrap();
+
+        let mut config = Config::default();
+        config.add_repo(repo.to_str().unwrap()).unwrap();
+        let err = config.add_repo(link.to_str().unwrap()).unwrap_err();
+        assert!(err.to_string().contains("already registered"));
     }
 }
