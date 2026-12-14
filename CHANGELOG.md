@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `jgl fetch` starts the next repo as soon as one finishes, so a slow repo no longer delays the others
+
 ### Fixed
 
 - `jgl add` with a relative path (e.g. `jgl add .`) stores the absolute path — previously the entry only worked from the directory where it was added. Remove old relative entries from the config and add them again

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{IsTerminal, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -414,64 +415,79 @@ pub fn run_with_results(
 
     let labels = compute_labels(&repos);
 
-    // Parallel fetch+rebase, PARALLEL_LIMIT at a time
-    let mut results: Vec<FetchResult> = (0..repos.len())
-        .map(|i| FetchResult {
-            path: repos[i].clone(),
-            label: labels[i].clone(),
-            status: FetchStatus::Unchanged, // placeholder
-            rebase_status: RebaseStatus::Skipped,
-        })
-        .collect();
-
-    // Use scoped threads so we can borrow `runner` and `repos`
-    thread::scope(|s| {
-        for chunk_start in (0..repos.len()).step_by(PARALLEL_LIMIT) {
-            let chunk_end = (chunk_start + PARALLEL_LIMIT).min(repos.len());
-            let handles: Vec<_> = (chunk_start..chunk_end)
-                .map(|i| {
-                    let path = &repos[i];
-                    let label = labels[i].clone();
-                    s.spawn(move || {
-                        if let Some(tx) = progress {
-                            tx.send(ProgressMsg::Started { index: i, label }).ok();
-                        }
-                        let fetch_outcome = runner.run_jj_fetch(path);
-                        if let Some(tx) = progress {
-                            tx.send(ProgressMsg::Finished { index: i }).ok();
-                        }
-                        let fetch_status = match fetch_outcome {
-                            Ok(ref out) if out.changed => FetchStatus::Changed,
-                            Ok(_) => FetchStatus::Unchanged,
-                            Err(ref e) if e.downcast_ref::<IdleTimeoutError>().is_some() => {
-                                FetchStatus::TimedOut
-                            }
-                            Err(ref e) => FetchStatus::Failed(e.to_string()),
-                        };
-
-                        let rebase_status = if opts.rebase {
-                            do_rebase(runner, path, opts.with_conflicts)
-                        } else {
-                            RebaseStatus::Skipped
-                        };
-
-                        (i, fetch_status, rebase_status)
-                    })
-                })
-                .collect();
-
-            for handle in handles {
-                // join() only fails on thread panic, which we treat as an error
-                let (i, fetch_status, rebase_status) = handle
-                    .join()
-                    .unwrap_or_else(|_| unreachable!("fetch thread panicked"));
-                results[i].status = fetch_status;
-                results[i].rebase_status = rebase_status;
-            }
+    // Each worker takes the next repo as soon as it is free, so one slow repo
+    // does not delay the others.
+    let next = AtomicUsize::new(0);
+    let worker = || {
+        let mut done = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let (Some(path), Some(label)) = (repos.get(i), labels.get(i)) else {
+                return done;
+            };
+            done.push((i, process_repo(i, path, label, runner, opts, progress)));
         }
+    };
+
+    let mut results: Vec<(usize, FetchResult)> = thread::scope(|s| {
+        // Without collect() each thread would be joined before the next one starts
+        #[allow(clippy::needless_collect)]
+        let handles: Vec<_> = (0..PARALLEL_LIMIT.min(repos.len()))
+            .map(|_| s.spawn(worker))
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|handle| {
+                // join() only fails if the thread panicked
+                handle
+                    .join()
+                    .unwrap_or_else(|_| unreachable!("fetch thread panicked"))
+            })
+            .collect()
     });
 
-    Ok(results)
+    // Restore config order
+    results.sort_by_key(|(i, _)| *i);
+    Ok(results.into_iter().map(|(_, result)| result).collect())
+}
+
+/// Fetch, and optionally rebase, a single repo.
+fn process_repo(
+    index: usize,
+    path: &Path,
+    label: &str,
+    runner: &impl CommandRunner,
+    opts: &FetchOptions,
+    progress: Option<&mpsc::SyncSender<ProgressMsg>>,
+) -> FetchResult {
+    if let Some(tx) = progress {
+        let label = label.to_owned();
+        tx.send(ProgressMsg::Started { index, label }).ok();
+    }
+    let fetch_outcome = runner.run_jj_fetch(path);
+    if let Some(tx) = progress {
+        tx.send(ProgressMsg::Finished { index }).ok();
+    }
+
+    let status = match fetch_outcome {
+        Ok(out) if out.changed => FetchStatus::Changed,
+        Ok(_) => FetchStatus::Unchanged,
+        Err(e) if e.is::<IdleTimeoutError>() => FetchStatus::TimedOut,
+        Err(e) => FetchStatus::Failed(e.to_string()),
+    };
+
+    let rebase_status = if opts.rebase {
+        do_rebase(runner, path, opts.with_conflicts)
+    } else {
+        RebaseStatus::Skipped
+    };
+
+    FetchResult {
+        path: path.to_path_buf(),
+        label: label.to_owned(),
+        status,
+        rebase_status,
+    }
 }
 
 fn do_rebase(runner: &impl CommandRunner, dir: &Path, with_conflicts: bool) -> RebaseStatus {
@@ -1557,5 +1573,70 @@ mod tests {
             result.is_ok(),
             "process with periodic output should not time out: {result:?}"
         );
+    }
+
+    // --- scheduling tests ---
+
+    /// Blocks the fetch of `slow` until all other repos are fetched.
+    struct SlowRepoRunner {
+        slow: PathBuf,
+        others: usize,
+        fetched: Mutex<usize>,
+        wake: std::sync::Condvar,
+    }
+
+    impl CommandRunner for SlowRepoRunner {
+        fn run_jj_fetch(&self, dir: &Path) -> Result<FetchOutput> {
+            let mut fetched = self.fetched.lock().unwrap();
+            if dir == self.slow {
+                let (_guard, wait) = self
+                    .wake
+                    .wait_timeout_while(fetched, Duration::from_secs(5), |n| *n < self.others)
+                    .unwrap();
+                anyhow::ensure!(!wait.timed_out(), "other repos waited for the slow repo");
+            } else {
+                *fetched += 1;
+                drop(fetched);
+                self.wake.notify_all();
+            }
+            Ok(FetchOutput {
+                changed: false,
+                raw_output: String::new(),
+            })
+        }
+        fn run_jj_rebase(&self, _: &Path) -> Result<bool> {
+            Ok(false)
+        }
+        fn run_jj_conflicts(&self, _: &Path) -> Result<Vec<String>> {
+            Ok(vec![])
+        }
+        fn run_jj_undo(&self, _: &Path) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn slow_repo_does_not_block_others_and_order_is_kept() {
+        let tmp = TempDir::new().unwrap();
+        let config_path = tmp.path().join("config.toml");
+        let paths: Vec<String> = (0..PARALLEL_LIMIT * 3).map(|i| format!("/r/{i}")).collect();
+        let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+        write_config(&config_path, &refs);
+
+        let runner = SlowRepoRunner {
+            slow: PathBuf::from(&paths[0]),
+            others: paths.len() - 1,
+            fetched: Mutex::new(0),
+            wake: std::sync::Condvar::new(),
+        };
+        let results = run_with_results(&config_path, &runner, &no_rebase(), None).unwrap();
+
+        assert!(
+            matches!(results[0].status, FetchStatus::Unchanged),
+            "got {:?}",
+            results[0].status
+        );
+        let order: Vec<_> = results.iter().map(|r| r.path.to_str().unwrap()).collect();
+        assert_eq!(order, refs);
     }
 }
