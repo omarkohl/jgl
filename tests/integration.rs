@@ -596,3 +596,19 @@ fn fetch_reports_changes_in_non_colocated_repo() {
         "got {second:?}"
     );
 }
+
+#[test]
+fn rebase_of_trunk_ancestor_is_a_no_op() {
+    let tmp = TempDir::new().unwrap();
+    let repo = TestRepo::new(tmp.path().join("repo"))
+        .with_remote("origin")
+        .with_commit("initial", &[("a.txt", "a")])
+        .build();
+    let edit = repo.run_jj(&["edit", "--ignore-immutable", "main@origin"]);
+    assert!(edit.status.success(), "edit failed: {edit:?}");
+
+    let runner = jgl::commands::fetch::ProcessRunner {
+        idle_timeout: std::time::Duration::ZERO,
+    };
+    assert!(!jgl::commands::fetch::CommandRunner::run_jj_rebase(&runner, repo.path()).unwrap());
+}

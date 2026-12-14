@@ -223,8 +223,11 @@ impl CommandRunner for ProcessRunner {
             .map_err(|e| anyhow::anyhow!("failed to spawn jj: {e}"))?;
         if output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            let changed = !stderr.contains("Nothing changed.");
-            Ok(changed)
+            // The second message appears if @ is an ancestor of the destination
+            let no_op = ["Nothing changed.", "No revisions to rebase."]
+                .iter()
+                .any(|message| stderr.contains(message));
+            Ok(!no_op)
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr).to_string();
             anyhow::bail!("jj rebase failed in {}: {stderr}", dir.display())

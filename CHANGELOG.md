@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `jgl fetch` reports changes in non-colocated repos instead of always `unchanged`
 - Align the `jgl fetch` table when repo names contain non-ASCII characters
 - `jgl fetch --verbose` shows jj output and rebase errors again
+- `jgl fetch --rebase` shows `no-op` instead of `rebased` when the working copy is an ancestor of `trunk()`
 
 ## [1.3.0] - 2026-04-30
 
