@@ -326,6 +326,8 @@ pub struct FetchResult {
     pub path: PathBuf,
     pub label: String,
     pub status: FetchStatus,
+    /// Output of a successful `jj git fetch`; shown in verbose mode.
+    pub raw_output: String,
     pub rebase_status: RebaseStatus,
 }
 
@@ -469,11 +471,11 @@ fn process_repo(
         tx.send(ProgressMsg::Finished { index }).ok();
     }
 
-    let status = match fetch_outcome {
-        Ok(out) if out.changed => FetchStatus::Changed,
-        Ok(_) => FetchStatus::Unchanged,
-        Err(e) if e.is::<IdleTimeoutError>() => FetchStatus::TimedOut,
-        Err(e) => FetchStatus::Failed(e.to_string()),
+    let (status, raw_output) = match fetch_outcome {
+        Ok(out) if out.changed => (FetchStatus::Changed, out.raw_output),
+        Ok(out) => (FetchStatus::Unchanged, out.raw_output),
+        Err(e) if e.is::<IdleTimeoutError>() => (FetchStatus::TimedOut, String::new()),
+        Err(e) => (FetchStatus::Failed(e.to_string()), String::new()),
     };
 
     let rebase_status = if opts.rebase {
@@ -486,6 +488,7 @@ fn process_repo(
         path: path.to_path_buf(),
         label: label.to_owned(),
         status,
+        raw_output,
         rebase_status,
     }
 }
@@ -864,6 +867,29 @@ pub fn display_results(
     Ok(())
 }
 
+/// Print the jj output of each repo that has any. Fetch errors are left out
+/// because the results table already shows them in full.
+///
+/// # Errors
+/// Returns an error if writing to `out` fails.
+pub fn display_details(results: &[FetchResult], out: &mut impl Write) -> std::io::Result<()> {
+    for result in results {
+        let fetch_output = result.raw_output.trim();
+        let rebase_error = match &result.rebase_status {
+            RebaseStatus::Failed(e) => e.trim(),
+            _ => "",
+        };
+        if fetch_output.is_empty() && rebase_error.is_empty() {
+            continue;
+        }
+        writeln!(out, "\n{}:", result.label)?;
+        for line in fetch_output.lines().chain(rebase_error.lines()) {
+            writeln!(out, "  {line}")?;
+        }
+    }
+    Ok(())
+}
+
 /// # Errors
 /// Returns an error if the config cannot be loaded or any fetch fails.
 pub fn run(config_path: &Path, opts: &FetchOptions, out: &mut impl Write) -> Result<()> {
@@ -899,6 +925,9 @@ pub fn run(config_path: &Path, opts: &FetchOptions, out: &mut impl Write) -> Res
     }
 
     display_results(&results, opts.rebase, use_color, out)?;
+    if opts.verbose {
+        display_details(&results, out)?;
+    }
 
     let failures = results
         .iter()
@@ -1477,6 +1506,7 @@ mod tests {
             path: PathBuf::from("/repo"),
             label: "repo".to_owned(),
             status: FetchStatus::TimedOut,
+            raw_output: String::new(),
             rebase_status: RebaseStatus::Skipped,
         }];
         let mut out = Vec::new();
@@ -1638,5 +1668,32 @@ mod tests {
         );
         let order: Vec<_> = results.iter().map(|r| r.path.to_str().unwrap()).collect();
         assert_eq!(order, refs);
+    }
+
+    // --- verbose tests ---
+
+    #[test]
+    fn details_show_fetch_output_and_rebase_error() {
+        let result = |label: &str, raw_output: &str, rebase_status| FetchResult {
+            path: PathBuf::from(label),
+            label: label.to_owned(),
+            status: FetchStatus::Unchanged,
+            raw_output: raw_output.to_owned(),
+            rebase_status,
+        };
+        let results = vec![
+            result(
+                "loud",
+                "bookmark: main\n",
+                RebaseStatus::Failed("immutable".into()),
+            ),
+            result("quiet", "", RebaseStatus::Skipped),
+        ];
+        let mut out = Vec::new();
+        display_details(&results, &mut out).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "\nloud:\n  bookmark: main\n  immutable\n"
+        );
     }
 }
