@@ -16,6 +16,9 @@ const PARALLEL_LIMIT: usize = 4;
 /// Default idle timeout for fetch operations (in seconds).
 pub const DEFAULT_IDLE_TIMEOUT_SECS: u64 = 10;
 
+/// Default revset to rebase onto.
+pub const DEFAULT_REBASE_ONTO: &str = "trunk()";
+
 /// One line per remote bookmark target. `git` is jj's pseudo-remote for the
 /// local git repo, so it says nothing about a fetch.
 const REMOTE_BOOKMARK_TEMPLATE: &str = r#"if(remote && remote != "git", name ++ "@" ++ remote ++ " " ++ added_targets.map(|c| c.commit_id()).join(",") ++ "\n")"#;
@@ -161,11 +164,13 @@ pub trait CommandRunner: Sync {
     /// # Errors
     /// Returns an error if the command fails or cannot be spawned.
     fn run_jj_fetch(&self, dir: &Path) -> Result<FetchOutput>;
+    /// Rebase the working-copy branch onto the revset `onto`.
+    ///
     /// Returns `true` if the rebase moved at least one commit, `false` if it
     /// was a no-op.
     /// # Errors
     /// Returns an error if the rebase command fails.
-    fn run_jj_rebase(&self, dir: &Path) -> Result<bool>;
+    fn run_jj_rebase(&self, dir: &Path, onto: &str) -> Result<bool>;
     /// Returns the change IDs of all conflicted commits.
     /// # Errors
     /// Returns an error if the jj command fails.
@@ -215,9 +220,11 @@ impl CommandRunner for ProcessRunner {
         }
     }
 
-    fn run_jj_rebase(&self, dir: &Path) -> Result<bool> {
+    fn run_jj_rebase(&self, dir: &Path, onto: &str) -> Result<bool> {
         let output = std::process::Command::new("jj")
-            .args(["rebase", "-b", "@", "-o", "trunk()"])
+            .args(["rebase", "-b", "@"])
+            // One argument, so that jj cannot mistake the revset for an option
+            .arg(format!("--onto={onto}"))
             .current_dir(dir)
             .output()
             .map_err(|e| anyhow::anyhow!("failed to spawn jj: {e}"))?;
@@ -321,6 +328,8 @@ pub struct FetchOptions {
     pub verbose: bool,
     /// Overrides the config of all repos if set.
     pub rebase: Option<bool>,
+    /// Revset to rebase onto. Overrides the config of all repos if set.
+    pub rebase_onto: Option<String>,
     pub with_conflicts: bool,
     pub idle_timeout: Duration,
 }
@@ -330,6 +339,7 @@ impl Default for FetchOptions {
         Self {
             verbose: false,
             rebase: None,
+            rebase_onto: None,
             with_conflicts: false,
             idle_timeout: Duration::from_secs(DEFAULT_IDLE_TIMEOUT_SECS),
         }
@@ -341,6 +351,7 @@ struct Job {
     path: PathBuf,
     label: String,
     rebase: bool,
+    rebase_onto: String,
 }
 
 impl Job {
@@ -360,6 +371,13 @@ impl Job {
                 .or(repo.rebase)
                 .or(global.rebase)
                 .unwrap_or(false),
+            rebase_onto: opts
+                .rebase_onto
+                .as_deref()
+                .or(repo.rebase_onto.as_deref())
+                .or(global.rebase_onto.as_deref())
+                .unwrap_or(DEFAULT_REBASE_ONTO)
+                .to_owned(),
         }
     }
 }
@@ -527,7 +545,7 @@ fn process_repo(
     };
 
     let rebase_status = if job.rebase {
-        do_rebase(runner, &job.path, opts.with_conflicts)
+        do_rebase(runner, job, opts.with_conflicts)
     } else {
         RebaseStatus::Skipped
     };
@@ -541,13 +559,14 @@ fn process_repo(
     }
 }
 
-fn do_rebase(runner: &impl CommandRunner, dir: &Path, with_conflicts: bool) -> RebaseStatus {
+fn do_rebase(runner: &impl CommandRunner, job: &Job, with_conflicts: bool) -> RebaseStatus {
+    let dir = &job.path;
     let conflicts_before = match runner.run_jj_conflicts(dir) {
         Ok(ids) => ids,
         Err(e) => return RebaseStatus::Failed(e.to_string()),
     };
 
-    let changed = match runner.run_jj_rebase(dir) {
+    let changed = match runner.run_jj_rebase(dir, &job.rebase_onto) {
         Ok(c) => c,
         Err(e) => return RebaseStatus::Failed(e.to_string()),
     };
@@ -1017,7 +1036,7 @@ mod tests {
     #[derive(Debug, Clone, PartialEq)]
     enum Call {
         Fetch(PathBuf),
-        Rebase(PathBuf),
+        Rebase(PathBuf, String),
         Conflicts(PathBuf),
         Undo(PathBuf),
     }
@@ -1097,11 +1116,11 @@ mod tests {
             })
         }
 
-        fn run_jj_rebase(&self, dir: &Path) -> Result<bool> {
+        fn run_jj_rebase(&self, dir: &Path, onto: &str) -> Result<bool> {
             self.calls
                 .lock()
                 .unwrap()
-                .push(Call::Rebase(dir.to_path_buf()));
+                .push(Call::Rebase(dir.to_path_buf(), onto.to_owned()));
             if self.rebase_fail_paths.iter().any(|p| p == dir) {
                 anyhow::bail!("simulated rebase failure");
             }
@@ -1396,7 +1415,7 @@ mod tests {
             results[0].rebase_status
         );
         assert!(
-            runner.was_called(&Call::Rebase(repo_a)),
+            runner.was_called(&Call::Rebase(repo_a, DEFAULT_REBASE_ONTO.to_owned())),
             "expected rebase to be called even after fetch failure"
         );
     }
@@ -1438,7 +1457,7 @@ mod tests {
             results[0].rebase_status
         );
         assert!(
-            !runner.was_called(&Call::Rebase(repo_a)),
+            !runner.was_called(&Call::Rebase(repo_a, DEFAULT_REBASE_ONTO.to_owned())),
             "expected rebase NOT to be called"
         );
     }
@@ -1466,6 +1485,48 @@ mod tests {
         assert!(resolve(None, Some(true), Some(false)));
         assert!(resolve(Some(true), Some(false), Some(false)));
         assert!(!resolve(Some(false), Some(true), Some(true)));
+    }
+
+    #[test]
+    fn rebase_onto_precedence() {
+        let rebased_onto = |cli: Option<&str>, repo: Option<&str>, global: Option<&str>| {
+            let tmp = TempDir::new().unwrap();
+            let config_path = tmp.path().join("config.toml");
+            let config = Config {
+                repos: vec![Repo {
+                    path: "/repo".into(),
+                    rebase_onto: repo.map(Into::into),
+                    ..Default::default()
+                }],
+                fetch: FetchConfig {
+                    rebase: Some(true),
+                    rebase_onto: global.map(Into::into),
+                    ..Default::default()
+                },
+            };
+            config.save(&config_path).unwrap();
+            let opts = FetchOptions {
+                rebase_onto: cli.map(Into::into),
+                ..Default::default()
+            };
+            let runner = FakeRunner::new();
+            run_with_results(&config_path, &runner, &opts, None).unwrap();
+            let calls = runner.calls.lock().unwrap().clone();
+            calls
+                .into_iter()
+                .find_map(|call| match call {
+                    Call::Rebase(_, onto) => Some(onto),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(rebased_onto(None, None, None), "trunk()");
+        assert_eq!(rebased_onto(None, None, Some("global")), "global");
+        assert_eq!(rebased_onto(None, Some("repo"), Some("global")), "repo");
+        assert_eq!(
+            rebased_onto(Some("cli"), Some("repo"), Some("global")),
+            "cli"
+        );
     }
 
     // --- label tests ---
@@ -1567,7 +1628,7 @@ mod tests {
             results[0].rebase_status
         );
         assert!(
-            runner.was_called(&Call::Rebase(repo_a)),
+            runner.was_called(&Call::Rebase(repo_a, DEFAULT_REBASE_ONTO.to_owned())),
             "expected rebase to be called even after timeout"
         );
     }
@@ -1706,7 +1767,7 @@ mod tests {
                 raw_output: String::new(),
             })
         }
-        fn run_jj_rebase(&self, _: &Path) -> Result<bool> {
+        fn run_jj_rebase(&self, _: &Path, _: &str) -> Result<bool> {
             Ok(false)
         }
         fn run_jj_conflicts(&self, _: &Path) -> Result<Vec<String>> {

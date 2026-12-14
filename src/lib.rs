@@ -53,6 +53,7 @@ pub fn run() -> Result<()> {
             verbose,
             rebase,
             no_rebase,
+            rebase_onto,
             with_conflicts,
             without_conflicts,
             idle_timeout,
@@ -68,7 +69,8 @@ pub fn run() -> Result<()> {
                 &config_path,
                 &commands::fetch::FetchOptions {
                     verbose,
-                    rebase: flag_pair(rebase, no_rebase),
+                    rebase: flag_pair(rebase || rebase_onto.is_some(), no_rebase),
+                    rebase_onto,
                     with_conflicts,
                     idle_timeout: Duration::from_secs(idle_timeout_secs),
                 },

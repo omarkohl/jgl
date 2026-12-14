@@ -548,5 +548,43 @@ fn rebase_of_trunk_ancestor_is_a_no_op() {
     let runner = jgl::commands::fetch::ProcessRunner {
         idle_timeout: std::time::Duration::ZERO,
     };
-    assert!(!jgl::commands::fetch::CommandRunner::run_jj_rebase(&runner, repo.path()).unwrap());
+    assert!(
+        !jgl::commands::fetch::CommandRunner::run_jj_rebase(&runner, repo.path(), "trunk()")
+            .unwrap()
+    );
+}
+
+#[test]
+fn fetch_rebases_onto_configured_branch() {
+    let tmp = TempDir::new().unwrap();
+    let repo = TestRepo::new(tmp.path().join("repo"))
+        .with_remote("origin")
+        .with_commit("initial", &[("a.txt", "a")])
+        .build();
+    repo.run_jj(&["new", "main", "-m", "on develop"]);
+    repo.run_jj(&["bookmark", "create", "develop", "-r", "@"]);
+    repo.run_jj(&["new", "main", "-m", "wip"]);
+
+    let config_path = tmp.path().join("config.toml");
+    let config = jgl::config::Config {
+        repos: vec![jgl::config::Repo {
+            path: repo.path().to_str().unwrap().to_owned(),
+            rebase: Some(true),
+            rebase_onto: Some("develop".to_owned()),
+        }],
+        ..Default::default()
+    };
+    config.save(&config_path).unwrap();
+    jgl::commands::fetch::run(
+        &config_path,
+        &jgl::commands::fetch::FetchOptions::default(),
+        &mut std::io::sink(),
+    )
+    .unwrap();
+
+    let parent = repo.run_jj(&["log", "--no-graph", "-r", "@-", "-T", "description"]);
+    assert_eq!(
+        String::from_utf8(parent.stdout).unwrap().trim(),
+        "on develop"
+    );
 }

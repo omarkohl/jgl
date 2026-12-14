@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FetchConfig {
     pub rebase: Option<bool>,
+    /// Revset to rebase onto. When absent, `trunk()` is used.
+    pub rebase_onto: Option<String>,
     pub with_conflicts: Option<bool>,
     /// Idle timeout in seconds for fetch operations. If `jj git fetch` produces
     /// no output for this many seconds, the process is killed. Set to 0 to disable.
@@ -27,6 +29,8 @@ pub struct Repo {
     pub path: String,
     /// Overrides `rebase` in `[fetch]` for this repo.
     pub rebase: Option<bool>,
+    /// Overrides `rebase_onto` in `[fetch]` for this repo.
+    pub rebase_onto: Option<String>,
 }
 
 impl Config {
@@ -266,6 +270,7 @@ path = "/home/user/bar"
             repos: vec![Repo {
                 path: "~/projects/foo".into(),
                 rebase: Some(false),
+                rebase_onto: Some("develop".into()),
             }],
             ..Default::default()
         };

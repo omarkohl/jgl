@@ -36,12 +36,16 @@ pub enum Command {
         /// Show full jj output for each repository
         #[arg(short, long)]
         verbose: bool,
-        /// Rebase working-copy branch onto `trunk()` after each fetch (overrides config)
+        /// Rebase working-copy branch after each fetch (overrides config)
         #[arg(long, overrides_with = "no_rebase")]
         rebase: bool,
         /// Do not rebase after fetch (overrides config)
         #[arg(long, overrides_with = "rebase")]
         no_rebase: bool,
+        /// Branch or other revset to rebase onto, `trunk()` by default.
+        /// Implies --rebase (overrides config)
+        #[arg(long, value_name = "REVSET", conflicts_with = "no_rebase")]
+        rebase_onto: Option<String>,
         /// Keep rebase even if it introduces conflicts (overrides config)
         #[arg(long, overrides_with = "without_conflicts")]
         with_conflicts: bool,
