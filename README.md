@@ -45,9 +45,11 @@ rebase = false         # overrides the [fetch] setting for this repo
 
 [[repos]]
 path = "~/projects/baz"
-rebase_onto = "develop" # overrides the [fetch] setting for this repo
+remotes = ["origin", "upstream"] # overrides the [fetch] setting for this repo
+rebase_onto = "develop"          # overrides the [fetch] setting for this repo
 
 [fetch]
+remotes = ["*"]        # remotes to fetch from; "*" means all (default: jj decides, usually "origin")
 rebase = true          # rebase after each fetch (default: false)
 rebase_onto = "main"   # branch or other revset to rebase onto (default: "trunk()")
 with_conflicts = false # allow rebase even if it introduces conflicts (default: false)

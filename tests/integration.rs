@@ -571,6 +571,7 @@ fn fetch_rebases_onto_configured_branch() {
             path: repo.path().to_str().unwrap().to_owned(),
             rebase: Some(true),
             rebase_onto: Some("develop".to_owned()),
+            ..Default::default()
         }],
         ..Default::default()
     };
@@ -587,4 +588,49 @@ fn fetch_rebases_onto_configured_branch() {
         String::from_utf8(parent.stdout).unwrap().trim(),
         "on develop"
     );
+}
+
+#[test]
+fn fetch_uses_all_configured_remotes() {
+    let tmp = TempDir::new().unwrap();
+    let repo = TestRepo::new(tmp.path().join("repo"))
+        .with_remote("origin")
+        .with_remote("upstream")
+        .with_commit("initial", &[("a.txt", "a")])
+        .build();
+    // Put a commit on "upstream" that "repo" does not know
+    let other = TestRepo::new(tmp.path().join("other"))
+        .with_commit("from upstream", &[("b.txt", "b")])
+        .build();
+    let upstream = repo.remote_path("upstream").to_str().unwrap();
+    other.run_jj(&["git", "remote", "add", "upstream", upstream]);
+    other.run_jj(&["bookmark", "create", "topic", "-r", "@-"]);
+    let push = other.run_jj(&["git", "push", "--remote", "upstream", "-b", "topic"]);
+    assert!(push.status.success(), "push failed: {push:?}");
+
+    let config_path = tmp.path().join("config.toml");
+    let fetch_with = |remotes: Option<Vec<String>>| {
+        let config = jgl::config::Config {
+            repos: vec![jgl::config::Repo {
+                path: repo.path().to_str().unwrap().to_owned(),
+                remotes,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        config.save(&config_path).unwrap();
+        jgl::commands::fetch::run(
+            &config_path,
+            &jgl::commands::fetch::FetchOptions::default(),
+            &mut std::io::sink(),
+        )
+        .unwrap();
+        repo.log_messages().contains(&"from upstream".to_owned())
+    };
+
+    assert!(!fetch_with(None), "jj fetches only origin by default");
+    assert!(fetch_with(Some(vec![
+        "origin".to_owned(),
+        "upstream".to_owned()
+    ])));
 }

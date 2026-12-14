@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FetchConfig {
+    /// Names or jj string patterns of the remotes to fetch from. When absent or
+    /// empty, jj selects the remotes.
+    pub remotes: Option<Vec<String>>,
     pub rebase: Option<bool>,
     /// Revset to rebase onto. When absent, `trunk()` is used.
     pub rebase_onto: Option<String>,
@@ -27,6 +30,8 @@ pub struct Config {
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq, Clone)]
 pub struct Repo {
     pub path: String,
+    /// Overrides `remotes` in `[fetch]` for this repo.
+    pub remotes: Option<Vec<String>>,
     /// Overrides `rebase` in `[fetch]` for this repo.
     pub rebase: Option<bool>,
     /// Overrides `rebase_onto` in `[fetch]` for this repo.
@@ -269,6 +274,7 @@ path = "/home/user/bar"
         let config = Config {
             repos: vec![Repo {
                 path: "~/projects/foo".into(),
+                remotes: Some(vec!["origin".into(), "upstream".into()]),
                 rebase: Some(false),
                 rebase_onto: Some("develop".into()),
             }],

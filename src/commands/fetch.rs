@@ -161,9 +161,11 @@ pub struct FetchOutput {
 
 /// Abstraction over process spawning so tests can inject a fake runner.
 pub trait CommandRunner: Sync {
+    /// Fetch from `remotes`, or from the default remotes of jj if it is empty.
+    ///
     /// # Errors
     /// Returns an error if the command fails or cannot be spawned.
-    fn run_jj_fetch(&self, dir: &Path) -> Result<FetchOutput>;
+    fn run_jj_fetch(&self, dir: &Path, remotes: &[String]) -> Result<FetchOutput>;
     /// Rebase the working-copy branch onto the revset `onto`.
     ///
     /// Returns `true` if the rebase moved at least one commit, `false` if it
@@ -185,11 +187,12 @@ pub struct ProcessRunner {
 }
 
 impl CommandRunner for ProcessRunner {
-    fn run_jj_fetch(&self, dir: &Path) -> Result<FetchOutput> {
+    fn run_jj_fetch(&self, dir: &Path, remotes: &[String]) -> Result<FetchOutput> {
         let bookmarks_before = remote_bookmarks(dir)?;
 
         let mut cmd = std::process::Command::new("jj");
         cmd.args(["git", "fetch"])
+            .args(remotes.iter().map(|remote| format!("--remote={remote}")))
             .current_dir(dir)
             // Prevent git from opening /dev/tty for credential prompts. Without
             // this, a killed process (e.g. idle timeout) leaves the terminal in
@@ -352,6 +355,7 @@ struct Job {
     label: String,
     rebase: bool,
     rebase_onto: String,
+    remotes: Vec<String>,
 }
 
 impl Job {
@@ -378,6 +382,12 @@ impl Job {
                 .or(global.rebase_onto.as_deref())
                 .unwrap_or(DEFAULT_REBASE_ONTO)
                 .to_owned(),
+            remotes: repo
+                .remotes
+                .as_ref()
+                .or(global.remotes.as_ref())
+                .cloned()
+                .unwrap_or_default(),
         }
     }
 }
@@ -532,7 +542,7 @@ fn process_repo(
         let label = job.label.clone();
         tx.send(ProgressMsg::Started { index, label }).ok();
     }
-    let fetch_outcome = runner.run_jj_fetch(&job.path);
+    let fetch_outcome = runner.run_jj_fetch(&job.path, &job.remotes);
     if let Some(tx) = progress {
         tx.send(ProgressMsg::Finished { index }).ok();
     }
@@ -1035,7 +1045,7 @@ mod tests {
 
     #[derive(Debug, Clone, PartialEq)]
     enum Call {
-        Fetch(PathBuf),
+        Fetch(PathBuf, Vec<String>),
         Rebase(PathBuf, String),
         Conflicts(PathBuf),
         Undo(PathBuf),
@@ -1094,11 +1104,11 @@ mod tests {
     }
 
     impl CommandRunner for FakeRunner {
-        fn run_jj_fetch(&self, dir: &Path) -> Result<FetchOutput> {
+        fn run_jj_fetch(&self, dir: &Path, remotes: &[String]) -> Result<FetchOutput> {
             self.calls
                 .lock()
                 .unwrap()
-                .push(Call::Fetch(dir.to_path_buf()));
+                .push(Call::Fetch(dir.to_path_buf(), remotes.to_vec()));
             if self.timeout_paths.iter().any(|p| p == dir) {
                 return Err(IdleTimeoutError.into());
             }
@@ -1529,6 +1539,40 @@ mod tests {
         );
     }
 
+    #[test]
+    fn remotes_of_repo_override_global_remotes() {
+        let tmp = TempDir::new().unwrap();
+        let config_path = tmp.path().join("config.toml");
+        std::fs::write(
+            &config_path,
+            r#"
+[[repos]]
+path = "/global"
+[[repos]]
+path = "/own"
+remotes = ["upstream"]
+[[repos]]
+path = "/jj-default"
+remotes = []
+[fetch]
+remotes = ["*"]
+"#,
+        )
+        .unwrap();
+        let runner = FakeRunner::new();
+        run_with_results(&config_path, &runner, &FetchOptions::default(), None).unwrap();
+        for (path, remotes) in [
+            ("/global", vec!["*".to_owned()]),
+            ("/own", vec!["upstream".to_owned()]),
+            ("/jj-default", vec![]),
+        ] {
+            assert!(
+                runner.was_called(&Call::Fetch(path.into(), remotes)),
+                "unexpected remotes for {path}"
+            );
+        }
+    }
+
     // --- label tests ---
 
     #[test]
@@ -1749,7 +1793,7 @@ mod tests {
     }
 
     impl CommandRunner for SlowRepoRunner {
-        fn run_jj_fetch(&self, dir: &Path) -> Result<FetchOutput> {
+        fn run_jj_fetch(&self, dir: &Path, _: &[String]) -> Result<FetchOutput> {
             let mut fetched = self.fetched.lock().unwrap();
             if dir == self.slow {
                 let (_guard, wait) = self
