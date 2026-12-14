@@ -22,9 +22,11 @@ pub struct Config {
     pub fetch: FetchConfig,
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq, Clone)]
 pub struct Repo {
     pub path: String,
+    /// Overrides `rebase` in `[fetch]` for this repo.
+    pub rebase: Option<bool>,
 }
 
 impl Config {
@@ -151,6 +153,7 @@ impl Config {
 
         self.repos.push(Repo {
             path: stored.clone(),
+            ..Default::default()
         });
         Ok(stored)
     }
@@ -247,6 +250,7 @@ path = "/home/user/bar"
         let config = Config {
             repos: vec![Repo {
                 path: "~/projects/foo".into(),
+                ..Default::default()
             }],
             ..Default::default()
         };
@@ -261,6 +265,7 @@ path = "/home/user/bar"
         let config = Config {
             repos: vec![Repo {
                 path: "~/projects/foo".into(),
+                rebase: Some(false),
             }],
             ..Default::default()
         };
@@ -357,7 +362,10 @@ path = "/home/user/bar"
     fn remove_repo_that_no_longer_exists() {
         let mut config = Config {
             repos: ["/gone/a", "/gone/b"]
-                .map(|p| Repo { path: p.into() })
+                .map(|p| Repo {
+                    path: p.into(),
+                    ..Default::default()
+                })
                 .to_vec(),
             ..Default::default()
         };
@@ -373,6 +381,7 @@ path = "/home/user/bar"
         let mut config = Config {
             repos: vec![Repo {
                 path: "~/jgl-missing".into(),
+                ..Default::default()
             }],
             ..Default::default()
         };

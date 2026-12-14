@@ -81,14 +81,7 @@ fn fetch_pulls_commits_pushed_by_clone() {
     // Run jgl fetch
     jgl::commands::fetch::run(
         &config_path,
-        &jgl::commands::fetch::FetchOptions {
-            verbose: false,
-            rebase: false,
-            with_conflicts: false,
-            idle_timeout: std::time::Duration::from_secs(
-                jgl::commands::fetch::DEFAULT_IDLE_TIMEOUT_SECS,
-            ),
-        },
+        &jgl::commands::fetch::FetchOptions::default(),
         &mut std::io::sink(),
     )
     .unwrap();
@@ -138,14 +131,7 @@ fn fetch_multiple_repos_all_updated() {
 
     jgl::commands::fetch::run(
         &config_path,
-        &jgl::commands::fetch::FetchOptions {
-            verbose: false,
-            rebase: false,
-            with_conflicts: false,
-            idle_timeout: std::time::Duration::from_secs(
-                jgl::commands::fetch::DEFAULT_IDLE_TIMEOUT_SECS,
-            ),
-        },
+        &jgl::commands::fetch::FetchOptions::default(),
         &mut std::io::sink(),
     )
     .unwrap();
@@ -178,14 +164,7 @@ fn fetch_fails_when_repo_is_deleted() {
 
     let err = jgl::commands::fetch::run(
         &config_path,
-        &jgl::commands::fetch::FetchOptions {
-            verbose: false,
-            rebase: false,
-            with_conflicts: false,
-            idle_timeout: std::time::Duration::from_secs(
-                jgl::commands::fetch::DEFAULT_IDLE_TIMEOUT_SECS,
-            ),
-        },
+        &jgl::commands::fetch::FetchOptions::default(),
         &mut std::io::sink(),
     )
     .unwrap_err();
@@ -213,14 +192,7 @@ fn fetch_fails_when_remote_is_deleted() {
 
     let err = jgl::commands::fetch::run(
         &config_path,
-        &jgl::commands::fetch::FetchOptions {
-            verbose: false,
-            rebase: false,
-            with_conflicts: false,
-            idle_timeout: std::time::Duration::from_secs(
-                jgl::commands::fetch::DEFAULT_IDLE_TIMEOUT_SECS,
-            ),
-        },
+        &jgl::commands::fetch::FetchOptions::default(),
         &mut std::io::sink(),
     )
     .unwrap_err();
@@ -268,14 +240,7 @@ fn fetch_continues_after_partial_failure() {
     // run() should report failure (repo_a errored)
     let err = jgl::commands::fetch::run(
         &config_path,
-        &jgl::commands::fetch::FetchOptions {
-            verbose: false,
-            rebase: false,
-            with_conflicts: false,
-            idle_timeout: std::time::Duration::from_secs(
-                jgl::commands::fetch::DEFAULT_IDLE_TIMEOUT_SECS,
-            ),
-        },
+        &jgl::commands::fetch::FetchOptions::default(),
         &mut std::io::sink(),
     )
     .unwrap_err();
@@ -328,14 +293,7 @@ fn fetch_result_shows_changed_and_unchanged() {
                 jgl::commands::fetch::DEFAULT_IDLE_TIMEOUT_SECS,
             ),
         },
-        &jgl::commands::fetch::FetchOptions {
-            verbose: false,
-            rebase: false,
-            with_conflicts: false,
-            idle_timeout: std::time::Duration::from_secs(
-                jgl::commands::fetch::DEFAULT_IDLE_TIMEOUT_SECS,
-            ),
-        },
+        &jgl::commands::fetch::FetchOptions::default(),
         None,
     )
     .unwrap();
@@ -380,14 +338,7 @@ fn fetch_labels_repos_by_dirname() {
                 jgl::commands::fetch::DEFAULT_IDLE_TIMEOUT_SECS,
             ),
         },
-        &jgl::commands::fetch::FetchOptions {
-            verbose: false,
-            rebase: false,
-            with_conflicts: false,
-            idle_timeout: std::time::Duration::from_secs(
-                jgl::commands::fetch::DEFAULT_IDLE_TIMEOUT_SECS,
-            ),
-        },
+        &jgl::commands::fetch::FetchOptions::default(),
         None,
     )
     .unwrap();
@@ -445,12 +396,8 @@ fn fetch_rebase_fails_when_working_change_on_immutable_not_in_main() {
             ),
         },
         &jgl::commands::fetch::FetchOptions {
-            verbose: false,
-            rebase: true,
-            with_conflicts: false,
-            idle_timeout: std::time::Duration::from_secs(
-                jgl::commands::fetch::DEFAULT_IDLE_TIMEOUT_SECS,
-            ),
+            rebase: Some(true),
+            ..Default::default()
         },
         None,
     )
@@ -517,14 +464,7 @@ fn fetch_disambiguates_same_dirname() {
                 jgl::commands::fetch::DEFAULT_IDLE_TIMEOUT_SECS,
             ),
         },
-        &jgl::commands::fetch::FetchOptions {
-            verbose: false,
-            rebase: false,
-            with_conflicts: false,
-            idle_timeout: std::time::Duration::from_secs(
-                jgl::commands::fetch::DEFAULT_IDLE_TIMEOUT_SECS,
-            ),
-        },
+        &jgl::commands::fetch::FetchOptions::default(),
         None,
     )
     .unwrap();
@@ -573,10 +513,8 @@ fn fetch_reports_changes_in_non_colocated_repo() {
             &config_path,
             &jgl::commands::fetch::ProcessRunner { idle_timeout },
             &jgl::commands::fetch::FetchOptions {
-                verbose: false,
-                rebase: false,
-                with_conflicts: false,
                 idle_timeout,
+                ..Default::default()
             },
             None,
         )

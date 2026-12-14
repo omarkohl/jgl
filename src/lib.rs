@@ -11,13 +11,14 @@ use std::time::Duration;
 
 use cli::{Cli, Command};
 
-fn resolve_flag(cli_true: bool, cli_false: bool, config_val: Option<bool>) -> bool {
+/// Value of a `--flag`/`--no-flag` pair; `None` if neither is given.
+const fn flag_pair(cli_true: bool, cli_false: bool) -> Option<bool> {
     if cli_true {
-        true
+        Some(true)
     } else if cli_false {
-        false
+        Some(false)
     } else {
-        config_val.unwrap_or(false)
+        None
     }
 }
 
@@ -57,12 +58,9 @@ pub fn run() -> Result<()> {
             idle_timeout,
         } => {
             let config = config::Config::load_or_default(&config_path)?;
-            let effective_rebase = resolve_flag(rebase, no_rebase, config.fetch.rebase);
-            let effective_with_conflicts = resolve_flag(
-                with_conflicts,
-                without_conflicts,
-                config.fetch.with_conflicts,
-            );
+            let with_conflicts = flag_pair(with_conflicts, without_conflicts)
+                .or(config.fetch.with_conflicts)
+                .unwrap_or(false);
             let idle_timeout_secs = idle_timeout
                 .or(config.fetch.idle_timeout)
                 .unwrap_or(commands::fetch::DEFAULT_IDLE_TIMEOUT_SECS);
@@ -70,8 +68,8 @@ pub fn run() -> Result<()> {
                 &config_path,
                 &commands::fetch::FetchOptions {
                     verbose,
-                    rebase: effective_rebase,
-                    with_conflicts: effective_with_conflicts,
+                    rebase: flag_pair(rebase, no_rebase),
+                    with_conflicts,
                     idle_timeout: Duration::from_secs(idle_timeout_secs),
                 },
                 &mut std::io::stdout(),

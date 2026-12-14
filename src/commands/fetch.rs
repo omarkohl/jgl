@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 
-use crate::config::Config;
+use crate::config::{Config, FetchConfig, Repo};
 
 const PARALLEL_LIMIT: usize = 4;
 
@@ -319,9 +319,49 @@ pub enum RebaseStatus {
 
 pub struct FetchOptions {
     pub verbose: bool,
-    pub rebase: bool,
+    /// Overrides the config of all repos if set.
+    pub rebase: Option<bool>,
     pub with_conflicts: bool,
     pub idle_timeout: Duration,
+}
+
+impl Default for FetchOptions {
+    fn default() -> Self {
+        Self {
+            verbose: false,
+            rebase: None,
+            with_conflicts: false,
+            idle_timeout: Duration::from_secs(DEFAULT_IDLE_TIMEOUT_SECS),
+        }
+    }
+}
+
+/// A registered repo with the settings that apply to it.
+struct Job {
+    path: PathBuf,
+    label: String,
+    rebase: bool,
+}
+
+impl Job {
+    /// The command line overrides the repo config, which overrides the global config.
+    fn new(
+        repo: &Repo,
+        path: PathBuf,
+        label: String,
+        opts: &FetchOptions,
+        global: &FetchConfig,
+    ) -> Self {
+        Self {
+            path,
+            label,
+            rebase: opts
+                .rebase
+                .or(repo.rebase)
+                .or(global.rebase)
+                .unwrap_or(false),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -412,13 +452,19 @@ pub fn run_with_results(
     }
 
     // Resolve all paths up front (cheap; avoids per-thread config access)
-    let repos: Vec<PathBuf> = config
+    let paths: Vec<PathBuf> = config
         .repos
         .iter()
         .map(|r| Config::resolve_path(&r.path))
         .collect::<Result<_>>()?;
-
-    let labels = compute_labels(&repos);
+    let labels = compute_labels(&paths);
+    let jobs: Vec<Job> = config
+        .repos
+        .iter()
+        .zip(paths)
+        .zip(labels)
+        .map(|((repo, path), label)| Job::new(repo, path, label, opts, &config.fetch))
+        .collect();
 
     // Each worker takes the next repo as soon as it is free, so one slow repo
     // does not delay the others.
@@ -427,17 +473,17 @@ pub fn run_with_results(
         let mut done = Vec::new();
         loop {
             let i = next.fetch_add(1, Ordering::Relaxed);
-            let (Some(path), Some(label)) = (repos.get(i), labels.get(i)) else {
+            let Some(job) = jobs.get(i) else {
                 return done;
             };
-            done.push((i, process_repo(i, path, label, runner, opts, progress)));
+            done.push((i, process_repo(i, job, runner, opts, progress)));
         }
     };
 
     let mut results: Vec<(usize, FetchResult)> = thread::scope(|s| {
         // Without collect() each thread would be joined before the next one starts
         #[allow(clippy::needless_collect)]
-        let handles: Vec<_> = (0..PARALLEL_LIMIT.min(repos.len()))
+        let handles: Vec<_> = (0..PARALLEL_LIMIT.min(jobs.len()))
             .map(|_| s.spawn(worker))
             .collect();
         handles
@@ -459,17 +505,16 @@ pub fn run_with_results(
 /// Fetch, and optionally rebase, a single repo.
 fn process_repo(
     index: usize,
-    path: &Path,
-    label: &str,
+    job: &Job,
     runner: &impl CommandRunner,
     opts: &FetchOptions,
     progress: Option<&mpsc::SyncSender<ProgressMsg>>,
 ) -> FetchResult {
     if let Some(tx) = progress {
-        let label = label.to_owned();
+        let label = job.label.clone();
         tx.send(ProgressMsg::Started { index, label }).ok();
     }
-    let fetch_outcome = runner.run_jj_fetch(path);
+    let fetch_outcome = runner.run_jj_fetch(&job.path);
     if let Some(tx) = progress {
         tx.send(ProgressMsg::Finished { index }).ok();
     }
@@ -481,15 +526,15 @@ fn process_repo(
         Err(e) => (FetchStatus::Failed(e.to_string()), String::new()),
     };
 
-    let rebase_status = if opts.rebase {
-        do_rebase(runner, path, opts.with_conflicts)
+    let rebase_status = if job.rebase {
+        do_rebase(runner, &job.path, opts.with_conflicts)
     } else {
         RebaseStatus::Skipped
     };
 
     FetchResult {
-        path: path.to_path_buf(),
-        label: label.to_owned(),
+        path: job.path.clone(),
+        label: job.label.clone(),
         status,
         raw_output,
         rebase_status,
@@ -927,7 +972,10 @@ pub fn run(config_path: &Path, opts: &FetchOptions, out: &mut impl Write) -> Res
         handle.join().unwrap_or(());
     }
 
-    display_results(&results, opts.rebase, use_color, out)?;
+    let show_rebase = results
+        .iter()
+        .any(|r| !matches!(r.rebase_status, RebaseStatus::Skipped));
+    display_results(&results, show_rebase, use_color, out)?;
     if opts.verbose {
         display_details(&results, out)?;
     }
@@ -963,7 +1011,6 @@ fn check_failures(results: &[FetchResult]) -> Result<()> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::config::{Config, Repo};
     use std::sync::{Arc, Mutex};
     use tempfile::TempDir;
 
@@ -1090,6 +1137,7 @@ mod tests {
                 .iter()
                 .map(|p| Repo {
                     path: (*p).to_owned(),
+                    ..Default::default()
                 })
                 .collect(),
             ..Default::default()
@@ -1098,12 +1146,7 @@ mod tests {
     }
 
     fn no_rebase() -> FetchOptions {
-        FetchOptions {
-            verbose: false,
-            rebase: false,
-            with_conflicts: false,
-            idle_timeout: Duration::from_secs(DEFAULT_IDLE_TIMEOUT_SECS),
-        }
+        FetchOptions::default()
     }
 
     #[test]
@@ -1207,10 +1250,8 @@ mod tests {
         // No changes → rebase is a no-op
         let runner = FakeRunner::new();
         let opts = FetchOptions {
-            verbose: false,
-            rebase: true,
-            with_conflicts: false,
-            idle_timeout: Duration::from_secs(DEFAULT_IDLE_TIMEOUT_SECS),
+            rebase: Some(true),
+            ..Default::default()
         };
         let results = run_with_results(&config_path, &runner, &opts, None).unwrap();
         assert_eq!(results.len(), 1);
@@ -1232,10 +1273,8 @@ mod tests {
         // Fetch changed → rebase should report Rebased
         let runner = FakeRunner::new().with_changed(repo_a);
         let opts = FetchOptions {
-            verbose: false,
-            rebase: true,
-            with_conflicts: false,
-            idle_timeout: Duration::from_secs(DEFAULT_IDLE_TIMEOUT_SECS),
+            rebase: Some(true),
+            ..Default::default()
         };
         let results = run_with_results(&config_path, &runner, &opts, None).unwrap();
         assert_eq!(results.len(), 1);
@@ -1261,10 +1300,8 @@ mod tests {
                 vec!["change123".to_owned()], // after: new conflict
             ]);
         let opts = FetchOptions {
-            verbose: false,
-            rebase: true,
-            with_conflicts: false,
-            idle_timeout: Duration::from_secs(DEFAULT_IDLE_TIMEOUT_SECS),
+            rebase: Some(true),
+            ..Default::default()
         };
         let results = run_with_results(&config_path, &runner, &opts, None).unwrap();
         assert!(
@@ -1290,10 +1327,9 @@ mod tests {
             .with_changed(repo_a.clone())
             .with_conflict_responses(vec![vec![], vec!["change123".to_owned()]]);
         let opts = FetchOptions {
-            verbose: false,
-            rebase: true,
+            rebase: Some(true),
             with_conflicts: true,
-            idle_timeout: Duration::from_secs(DEFAULT_IDLE_TIMEOUT_SECS),
+            ..Default::default()
         };
         let results = run_with_results(&config_path, &runner, &opts, None).unwrap();
         assert!(
@@ -1322,10 +1358,8 @@ mod tests {
                 vec!["preexisting".to_owned()],
             ]);
         let opts = FetchOptions {
-            verbose: false,
-            rebase: true,
-            with_conflicts: false,
-            idle_timeout: Duration::from_secs(DEFAULT_IDLE_TIMEOUT_SECS),
+            rebase: Some(true),
+            ..Default::default()
         };
         let results = run_with_results(&config_path, &runner, &opts, None).unwrap();
         assert!(
@@ -1349,10 +1383,8 @@ mod tests {
 
         let runner = FakeRunner::new().with_fail(repo_a.clone());
         let opts = FetchOptions {
-            verbose: false,
-            rebase: true,
-            with_conflicts: false,
-            idle_timeout: Duration::from_secs(DEFAULT_IDLE_TIMEOUT_SECS),
+            rebase: Some(true),
+            ..Default::default()
         };
         let results = run_with_results(&config_path, &runner, &opts, None).unwrap();
         assert!(
@@ -1379,10 +1411,8 @@ mod tests {
 
         let runner = FakeRunner::new().with_rebase_fail(repo_a);
         let opts = FetchOptions {
-            verbose: false,
-            rebase: true,
-            with_conflicts: false,
-            idle_timeout: Duration::from_secs(DEFAULT_IDLE_TIMEOUT_SECS),
+            rebase: Some(true),
+            ..Default::default()
         };
         let results = run_with_results(&config_path, &runner, &opts, None).unwrap();
         assert!(
@@ -1411,6 +1441,31 @@ mod tests {
             !runner.was_called(&Call::Rebase(repo_a)),
             "expected rebase NOT to be called"
         );
+    }
+
+    #[test]
+    fn rebase_setting_precedence() {
+        let resolve = |cli, repo, global| {
+            let repo = Repo {
+                rebase: repo,
+                ..Default::default()
+            };
+            let opts = FetchOptions {
+                rebase: cli,
+                ..Default::default()
+            };
+            let global = FetchConfig {
+                rebase: global,
+                ..Default::default()
+            };
+            Job::new(&repo, PathBuf::new(), String::new(), &opts, &global).rebase
+        };
+        assert!(!resolve(None, None, None));
+        assert!(resolve(None, None, Some(true)));
+        assert!(!resolve(None, Some(false), Some(true)));
+        assert!(resolve(None, Some(true), Some(false)));
+        assert!(resolve(Some(true), Some(false), Some(false)));
+        assert!(!resolve(Some(false), Some(true), Some(true)));
     }
 
     // --- label tests ---
@@ -1499,10 +1554,8 @@ mod tests {
 
         let runner = FakeRunner::new().with_timeout(repo_a.clone());
         let opts = FetchOptions {
-            verbose: false,
-            rebase: true,
-            with_conflicts: false,
-            idle_timeout: Duration::from_secs(DEFAULT_IDLE_TIMEOUT_SECS),
+            rebase: Some(true),
+            ..Default::default()
         };
         let results = run_with_results(&config_path, &runner, &opts, None).unwrap();
         assert!(

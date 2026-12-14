@@ -41,6 +41,7 @@ path = "~/projects/foo"
 
 [[repos]]
 path = "~/projects/bar"
+rebase = false         # overrides the [fetch] setting for this repo
 
 [fetch]
 rebase = true          # rebase onto trunk() after each fetch (default: false)
@@ -48,7 +49,7 @@ with_conflicts = false # allow rebase even if it introduces conflicts (default: 
 idle_timeout = 10      # kill fetch if silent for this many seconds; 0 disables (default: 10)
 ```
 
-CLI flags override config: `--rebase`/`--no-rebase`, `--with-conflicts`/`--without-conflicts`, and `--idle-timeout <seconds>`.
+CLI flags override all config, including per-repo settings: `--rebase`/`--no-rebase`, `--with-conflicts`/`--without-conflicts`, and `--idle-timeout <seconds>`.
 
 ### SSH authentication
 

@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `jgl discover [dir]` finds all jj repositories in a directory recursively (3 levels deep, see `--depth`) and adds the new ones after confirmation (`--yes` skips the question)
 - `jgl list` prints all registered repositories
+- Set `rebase` per repo in the config to override the global setting (#8)
 - `jgl remove <path>` unregisters a repository, even if it no longer exists on disk
 
 ### Changed

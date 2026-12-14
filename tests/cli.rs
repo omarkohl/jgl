@@ -64,14 +64,7 @@ fn fetch_with_no_config_succeeds() {
     let config_path = tmp.path().join("config.toml");
     jgl::commands::fetch::run(
         &config_path,
-        &jgl::commands::fetch::FetchOptions {
-            verbose: false,
-            rebase: false,
-            with_conflicts: false,
-            idle_timeout: std::time::Duration::from_secs(
-                jgl::commands::fetch::DEFAULT_IDLE_TIMEOUT_SECS,
-            ),
-        },
+        &jgl::commands::fetch::FetchOptions::default(),
         &mut std::io::sink(),
     )
     .unwrap();
