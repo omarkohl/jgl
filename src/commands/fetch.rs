@@ -891,7 +891,7 @@ pub fn display_details(results: &[FetchResult], out: &mut impl Write) -> std::io
 }
 
 /// # Errors
-/// Returns an error if the config cannot be loaded or any fetch fails.
+/// Returns an error if the config cannot be loaded or any fetch or rebase fails.
 pub fn run(config_path: &Path, opts: &FetchOptions, out: &mut impl Write) -> Result<()> {
     let config = Config::load_or_default(config_path)?;
 
@@ -929,14 +929,30 @@ pub fn run(config_path: &Path, opts: &FetchOptions, out: &mut impl Write) -> Res
         display_details(&results, out)?;
     }
 
-    let failures = results
+    check_failures(&results)
+}
+
+/// Conflicts are not failures: they are handled the way the options ask for.
+fn check_failures(results: &[FetchResult]) -> Result<()> {
+    let fetches = results
         .iter()
         .filter(|r| matches!(r.status, FetchStatus::Failed(_) | FetchStatus::TimedOut))
         .count();
-    if failures > 0 {
-        anyhow::bail!("{failures} fetch(es) failed");
-    }
+    let rebases = results
+        .iter()
+        .filter(|r| matches!(r.rebase_status, RebaseStatus::Failed(_)))
+        .count();
 
+    let mut failures = Vec::new();
+    if fetches > 0 {
+        failures.push(format!("{fetches} fetch(es) failed"));
+    }
+    if rebases > 0 {
+        failures.push(format!(
+            "{rebases} rebase(s) failed (use --verbose for details)"
+        ));
+    }
+    anyhow::ensure!(failures.is_empty(), failures.join(", "));
     Ok(())
 }
 
@@ -1694,6 +1710,41 @@ mod tests {
         assert_eq!(
             String::from_utf8(out).unwrap(),
             "\nloud:\n  bookmark: main\n  immutable\n"
+        );
+    }
+
+    // --- exit status tests ---
+
+    #[test]
+    fn failed_fetches_and_rebases_are_errors_but_conflicts_are_not() {
+        let check = |status, rebase_status| {
+            check_failures(&[FetchResult {
+                path: PathBuf::from("/repo"),
+                label: "repo".to_owned(),
+                status,
+                raw_output: String::new(),
+                rebase_status,
+            }])
+            .map_err(|e| e.to_string())
+        };
+        let rebase_failed = || RebaseStatus::Failed("immutable".into());
+
+        for ok in [
+            RebaseStatus::Skipped,
+            RebaseStatus::Unchanged,
+            RebaseStatus::Rebased,
+            RebaseStatus::RebasedWithConflicts,
+            RebaseStatus::ConflictsUndone,
+        ] {
+            assert_eq!(check(FetchStatus::Changed, ok), Ok(()));
+        }
+        assert_eq!(
+            check(FetchStatus::Unchanged, rebase_failed()).unwrap_err(),
+            "1 rebase(s) failed (use --verbose for details)"
+        );
+        assert_eq!(
+            check(FetchStatus::TimedOut, rebase_failed()).unwrap_err(),
+            "1 fetch(es) failed, 1 rebase(s) failed (use --verbose for details)"
         );
     }
 }
