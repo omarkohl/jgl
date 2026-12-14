@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `jgl discover [dir]` finds all jj repositories in a directory recursively (3 levels deep, see `--depth`) and adds the new ones after confirmation (`--yes` skips the question)
 - `jgl list` prints all registered repositories
-- Put repos into groups with `-g` in `jgl add` and `jgl discover`, or with `groups` in the config, and use them with e.g. `jgl fetch work` or `jgl list work` (#3)
+- Put repos into groups with `-g` in `jgl add` and `jgl discover`, or with `groups` in the config, and use them with e.g. `jgl fetch work` or `jgl list work`. `jgl remove -g` removes a repo only from a group (#3)
 - `jgl fetch` accepts paths, names or unambiguous name prefixes of the repos to fetch. `jgl remove` accepts names too (#4)
 - Shell completions offer the names of registered repos (#4)
 - Set `rebase` per repo in the config to override the global setting (#8)

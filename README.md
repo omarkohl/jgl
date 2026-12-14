@@ -35,7 +35,8 @@ jgl fetch <repo>…  # the same, but only in these repos or groups
 ```
 
 Use `jgl add <path> -g <group>` or `jgl discover [dir] -g <group>` to put repositories
-into a group. This also works if they are already registered.
+into a group. This also works if they are already registered. `jgl remove <repo> -g <group>`
+removes a repository only from the group.
 
 `<repo>` is a path or a name: the directory name, with parent directories if needed
 (`foo`, `parent/foo`). `jgl fetch` and `jgl list` also accept the name of a group

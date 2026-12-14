@@ -94,7 +94,7 @@ pub enum Command {
         #[arg(value_name = "REPO|GROUP", add = ArgValueCompleter::new(completions::targets))]
         targets: Vec<String>,
     },
-    /// Remove a repository from the config (does not delete any files)
+    /// Remove a repository from the config, or only from a group (does not delete any files)
     Remove {
         /// Path (does not have to exist anymore) or full name of the repository
         #[arg(
@@ -102,6 +102,16 @@ pub enum Command {
             add = ArgValueCompleter::new(completions::repos_and_dirs)
         )]
         target: String,
+        /// Remove the repository only from this group and keep it registered.
+        /// Can be repeated
+        #[arg(
+            short,
+            long = "group",
+            value_name = "GROUP",
+            value_parser = NonEmptyStringValueParser::new(),
+            add = ArgValueCompleter::new(completions::groups)
+        )]
+        groups: Vec<String>,
     },
 }
 

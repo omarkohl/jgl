@@ -192,6 +192,24 @@ impl Config {
         joined.len() > before
     }
 
+    /// Remove a repo from `groups` and return its entries. The repo stays registered.
+    ///
+    /// # Errors
+    /// Returns an error if no repo matches, the name is ambiguous, or the repo is
+    /// not in one of the groups.
+    pub fn leave_groups(&mut self, target: &str, groups: &[String]) -> Result<Vec<Repo>> {
+        let found = self.find_exact(target)?;
+        anyhow::ensure!(!found.is_empty(), "repository not registered: {target}");
+        for group in groups {
+            let is_member = found.iter().any(|&i| self.repos[i].groups.contains(group));
+            anyhow::ensure!(is_member, "{target} is not in group {group}");
+        }
+        for &i in &found {
+            self.repos[i].groups.retain(|g| !groups.contains(g));
+        }
+        Ok(found.into_iter().map(|i| self.repos[i].clone()).collect())
+    }
+
     /// Indices of the repos that are registered for one of `paths`.
     ///
     /// # Errors

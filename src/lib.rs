@@ -63,8 +63,8 @@ pub fn run() -> Result<()> {
         Command::List { targets } => {
             commands::list::run(&config_path, &targets, &mut std::io::stdout())
         }
-        Command::Remove { target } => {
-            commands::remove::run(&config_path, &target, &mut std::io::stdout())
+        Command::Remove { target, groups } => {
+            commands::remove::run(&config_path, &target, &groups, &mut std::io::stdout())
         }
         Command::Fetch {
             targets,
