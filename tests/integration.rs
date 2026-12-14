@@ -634,3 +634,41 @@ fn fetch_uses_all_configured_remotes() {
         "upstream".to_owned()
     ])));
 }
+
+#[test]
+fn fetch_shows_bookmarks_moved_by_fetch_and_rebase() {
+    let tmp = TempDir::new().unwrap();
+    let repo = TestRepo::new(tmp.path().join("repo"))
+        .with_remote("origin")
+        .with_commit("initial", &[("a.txt", "a")])
+        .build();
+    repo.run_jj(&["bookmark", "track", "main", "--remote=origin"]);
+    repo.run_jj(&["new", "main", "-m", "wip"]);
+    repo.run_jj(&["bookmark", "create", "wip", "-r", "@"]);
+    let clone = repo.clone_as(tmp.path().join("clone"));
+    clone.commit("feat: new", &[("new.txt", "x")]);
+    clone.push("origin");
+
+    let config_path = tmp.path().join("config.toml");
+    let path = repo.path().to_str().unwrap();
+    jgl::commands::add::run(&config_path, path, &mut std::io::sink()).unwrap();
+    let fetch = || {
+        let opts = jgl::commands::fetch::FetchOptions {
+            rebase: Some(true),
+            ..Default::default()
+        };
+        let mut out = Vec::new();
+        jgl::commands::fetch::run(&config_path, &opts, &mut out).unwrap();
+        String::from_utf8(out).unwrap()
+    };
+
+    let first = fetch();
+    let moved: Vec<&str> = first
+        .lines()
+        .filter(|line| line.contains('→'))
+        .filter_map(|line| line.trim().split(':').next())
+        .collect();
+    assert_eq!(moved, ["main@origin", "wip"], "output: {first}");
+    let second = fetch();
+    assert!(!second.contains('→'), "output: {second}");
+}

@@ -58,6 +58,10 @@ idle_timeout = 10      # kill fetch if silent for this many seconds; 0 disables 
 
 CLI flags override all config, including per-repo settings: `--rebase`/`--no-rebase`, `--rebase-onto <revset>` (implies `--rebase`), `--with-conflicts`/`--without-conflicts`, and `--idle-timeout <seconds>`.
 
+After the results table, `jgl fetch` lists the bookmarks that the fetch and the
+rebase moved, at most 10 per repo. Use `--verbose` to see all of them and the full
+jj output.
+
 ### SSH authentication
 
 For SSH remotes, use an SSH agent (`ssh-agent` / `ssh-add`) so the passphrase is

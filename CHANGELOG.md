@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `jgl fetch` shows how bookmarks moved in each repo (#5)
 - `jgl fetch` exits with an error if a rebase fails. Conflicts (kept or undone) are not errors
 - `jgl fetch` starts the next repo as soon as one finishes, so a slow repo no longer delays the others
 

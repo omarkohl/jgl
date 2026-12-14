@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{IsTerminal, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Output, Stdio};
@@ -19,9 +19,12 @@ pub const DEFAULT_IDLE_TIMEOUT_SECS: u64 = 10;
 /// Default revset to rebase onto.
 pub const DEFAULT_REBASE_ONTO: &str = "trunk()";
 
-/// One line per remote bookmark target. `git` is jj's pseudo-remote for the
-/// local git repo, so it says nothing about a fetch.
-const REMOTE_BOOKMARK_TEMPLATE: &str = r#"if(remote && remote != "git", name ++ "@" ++ remote ++ " " ++ added_targets.map(|c| c.commit_id()).join(",") ++ "\n")"#;
+/// How many bookmark changes to show per repo unless `--verbose` is given.
+const MAX_BOOKMARK_CHANGES: usize = 10;
+
+/// One line per bookmark: name, remote (empty if local) and targets. `git` is
+/// jj's pseudo-remote for the local git repo, so it says nothing about a fetch.
+const BOOKMARK_TEMPLATE: &str = r#"if(remote != "git", name ++ "\t" ++ remote ++ "\t" ++ added_targets.map(|c| c.commit_id()).join(",") ++ "\n")"#;
 
 /// Sentinel error returned when a process is killed due to idle timeout.
 #[derive(Debug)]
@@ -154,18 +157,78 @@ fn spawn_with_idle_timeout(
     }
 }
 
-pub struct FetchOutput {
-    pub changed: bool,
-    pub raw_output: String,
+/// Target commits by bookmark name and remote. The remote is empty for local bookmarks.
+pub type Bookmarks = BTreeMap<(String, String), String>;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct BookmarkChange {
+    pub name: String,
+    /// Empty for local bookmarks.
+    pub remote: String,
+    /// `None` if the bookmark is new.
+    pub old: Option<String>,
+    /// `None` if the bookmark was deleted.
+    pub new: Option<String>,
+}
+
+impl std::fmt::Display for BookmarkChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let short = |targets: &str| {
+            targets
+                .split(',')
+                .map(|id| id.get(..8).unwrap_or(id))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        f.write_str(&self.name)?;
+        if !self.remote.is_empty() {
+            write!(f, "@{}", self.remote)?;
+        }
+        match (&self.old, &self.new) {
+            (Some(old), Some(new)) => write!(f, ": {} → {}", short(old), short(new)),
+            (None, Some(new)) => write!(f, ": new at {}", short(new)),
+            (Some(old), None) => write!(f, ": deleted (was {})", short(old)),
+            (None, None) => Ok(()),
+        }
+    }
+}
+
+fn bookmark_changes(before: &Bookmarks, after: &Bookmarks) -> Vec<BookmarkChange> {
+    let keys: BTreeSet<_> = before.keys().chain(after.keys()).collect();
+    let changes: Vec<BookmarkChange> = keys
+        .into_iter()
+        .filter(|key| before.get(*key) != after.get(*key))
+        .map(|key| BookmarkChange {
+            name: key.0.clone(),
+            remote: key.1.clone(),
+            old: before.get(key).cloned(),
+            new: after.get(key).cloned(),
+        })
+        .collect();
+
+    // A local bookmark that just follows its remote is not worth a second line
+    let follows_remote = |local: &BookmarkChange| {
+        local.remote.is_empty()
+            && changes
+                .iter()
+                .any(|c| !c.remote.is_empty() && c.name == local.name && c.new == local.new)
+    };
+    let redundant: Vec<bool> = changes.iter().map(follows_remote).collect();
+    changes
+        .into_iter()
+        .zip(redundant)
+        .filter_map(|(change, redundant)| (!redundant).then_some(change))
+        .collect()
 }
 
 /// Abstraction over process spawning so tests can inject a fake runner.
 pub trait CommandRunner: Sync {
     /// Fetch from `remotes`, or from the default remotes of jj if it is empty.
+    /// Returns the output of jj.
     ///
     /// # Errors
     /// Returns an error if the command fails or cannot be spawned.
-    fn run_jj_fetch(&self, dir: &Path, remotes: &[String]) -> Result<FetchOutput>;
+    fn run_jj_fetch(&self, dir: &Path, remotes: &[String]) -> Result<String>;
     /// Rebase the working-copy branch onto the revset `onto`.
     ///
     /// Returns `true` if the rebase moved at least one commit, `false` if it
@@ -180,6 +243,10 @@ pub trait CommandRunner: Sync {
     /// # Errors
     /// Returns an error if the undo command fails.
     fn run_jj_undo(&self, dir: &Path) -> Result<()>;
+    /// Snapshot the local and remote bookmarks and their targets.
+    /// # Errors
+    /// Returns an error if the jj command fails.
+    fn run_jj_bookmarks(&self, dir: &Path) -> Result<Bookmarks>;
 }
 
 pub struct ProcessRunner {
@@ -187,9 +254,7 @@ pub struct ProcessRunner {
 }
 
 impl CommandRunner for ProcessRunner {
-    fn run_jj_fetch(&self, dir: &Path, remotes: &[String]) -> Result<FetchOutput> {
-        let bookmarks_before = remote_bookmarks(dir)?;
-
+    fn run_jj_fetch(&self, dir: &Path, remotes: &[String]) -> Result<String> {
         let mut cmd = std::process::Command::new("jj");
         cmd.args(["git", "fetch"])
             .args(remotes.iter().map(|remote| format!("--remote={remote}")))
@@ -207,16 +272,11 @@ impl CommandRunner for ProcessRunner {
         };
 
         if output.status.success() {
-            let changed = bookmarks_before != remote_bookmarks(dir)?;
-            let raw_output = format!(
+            Ok(format!(
                 "{}{}",
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr),
-            );
-            Ok(FetchOutput {
-                changed,
-                raw_output,
-            })
+            ))
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr).to_string();
             anyhow::bail!("jj git fetch failed in {}: {stderr}", dir.display())
@@ -283,30 +343,41 @@ impl CommandRunner for ProcessRunner {
             anyhow::bail!("jj undo failed in {}: {stderr}", dir.display())
         }
     }
+    /// This asks jj instead of git because jj writes `refs/remotes/` only in
+    /// colocated repos.
+    fn run_jj_bookmarks(&self, dir: &Path) -> Result<Bookmarks> {
+        let output = std::process::Command::new("jj")
+            .args([
+                "bookmark",
+                "list",
+                "--all-remotes",
+                "--ignore-working-copy",
+                "-T",
+                BOOKMARK_TEMPLATE,
+            ])
+            .current_dir(dir)
+            .output()
+            .map_err(|e| anyhow::anyhow!("failed to spawn jj: {e}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            anyhow::bail!("jj bookmark list failed in {}: {stderr}", dir.display());
+        }
+        Ok(parse_bookmarks(&String::from_utf8_lossy(&output.stdout)))
+    }
 }
 
-/// Snapshot the remote bookmarks and their targets.
-///
-/// This asks jj instead of git because jj writes `refs/remotes/` only in
-/// colocated repos.
-fn remote_bookmarks(dir: &Path) -> Result<String> {
-    let output = std::process::Command::new("jj")
-        .args([
-            "bookmark",
-            "list",
-            "--all-remotes",
-            "--ignore-working-copy",
-            "-T",
-            REMOTE_BOOKMARK_TEMPLATE,
-        ])
-        .current_dir(dir)
-        .output()
-        .map_err(|e| anyhow::anyhow!("failed to spawn jj: {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        anyhow::bail!("jj bookmark list failed in {}: {stderr}", dir.display());
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+/// Parse the output of `BOOKMARK_TEMPLATE`. Bookmarks without a target are
+/// deleted ones that jj still lists, so they are left out.
+fn parse_bookmarks(output: &str) -> Bookmarks {
+    output
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\t');
+            let (name, remote, targets) = (fields.next()?, fields.next()?, fields.next()?);
+            (!targets.is_empty())
+                .then(|| ((name.to_owned(), remote.to_owned()), targets.to_owned()))
+        })
+        .collect()
 }
 
 #[derive(Debug)]
@@ -399,6 +470,8 @@ pub struct FetchResult {
     pub status: FetchStatus,
     /// Output of a successful `jj git fetch`; shown in verbose mode.
     pub raw_output: String,
+    /// How fetch and rebase together moved the bookmarks.
+    pub bookmark_changes: Vec<BookmarkChange>,
     pub rebase_status: RebaseStatus,
 }
 
@@ -542,17 +615,10 @@ fn process_repo(
         let label = job.label.clone();
         tx.send(ProgressMsg::Started { index, label }).ok();
     }
-    let fetch_outcome = runner.run_jj_fetch(&job.path, &job.remotes);
+    let (status, raw_output, snapshots) = do_fetch(runner, job);
     if let Some(tx) = progress {
         tx.send(ProgressMsg::Finished { index }).ok();
     }
-
-    let (status, raw_output) = match fetch_outcome {
-        Ok(out) if out.changed => (FetchStatus::Changed, out.raw_output),
-        Ok(out) => (FetchStatus::Unchanged, out.raw_output),
-        Err(e) if e.is::<IdleTimeoutError>() => (FetchStatus::TimedOut, String::new()),
-        Err(e) => (FetchStatus::Failed(e.to_string()), String::new()),
-    };
 
     let rebase_status = if job.rebase {
         do_rebase(runner, job, opts.with_conflicts)
@@ -560,12 +626,72 @@ fn process_repo(
         RebaseStatus::Skipped
     };
 
+    let bookmark_changes = snapshots.map_or_else(Vec::new, |(before, mut after)| {
+        if matches!(
+            rebase_status,
+            RebaseStatus::Rebased | RebaseStatus::RebasedWithConflicts
+        ) {
+            // Without a new snapshot, still show what the fetch changed
+            after = runner.run_jj_bookmarks(&job.path).unwrap_or(after);
+        }
+        bookmark_changes(&before, &after)
+    });
+
     FetchResult {
         path: job.path.clone(),
         label: job.label.clone(),
         status,
         raw_output,
+        bookmark_changes,
         rebase_status,
+    }
+}
+
+/// Fetch and return the status, the jj output and the bookmarks before and
+/// after. The bookmarks are missing only if jj cannot list them.
+fn do_fetch(
+    runner: &impl CommandRunner,
+    job: &Job,
+) -> (FetchStatus, String, Option<(Bookmarks, Bookmarks)>) {
+    let failed = |e: &anyhow::Error| FetchStatus::Failed(e.to_string());
+
+    let before = match runner.run_jj_bookmarks(&job.path) {
+        Ok(bookmarks) => bookmarks,
+        Err(e) => return (failed(&e), String::new(), None),
+    };
+    let fetched = runner.run_jj_fetch(&job.path, &job.remotes);
+    // Also after a failure, because some remotes may have been fetched
+    let after = runner.run_jj_bookmarks(&job.path);
+
+    match (fetched, after) {
+        (Ok(output), Ok(after)) => {
+            let remote = |bookmarks: &Bookmarks| -> Bookmarks {
+                bookmarks
+                    .iter()
+                    .filter(|((_, remote), _)| !remote.is_empty())
+                    .map(|(key, targets)| (key.clone(), targets.clone()))
+                    .collect()
+            };
+            let status = if remote(&before) == remote(&after) {
+                FetchStatus::Unchanged
+            } else {
+                FetchStatus::Changed
+            };
+            (status, output, Some((before, after)))
+        }
+        (Ok(output), Err(e)) => (failed(&e), output, None),
+        (Err(e), after) => {
+            let status = if e.is::<IdleTimeoutError>() {
+                FetchStatus::TimedOut
+            } else {
+                failed(&e)
+            };
+            (
+                status,
+                String::new(),
+                after.ok().map(|after| (before, after)),
+            )
+        }
     }
 }
 
@@ -944,23 +1070,44 @@ pub fn display_results(
     Ok(())
 }
 
-/// Print the jj output of each repo that has any. Fetch errors are left out
-/// because the results table already shows them in full.
+/// Print how the bookmarks of each repo moved and, if `verbose`, the jj output.
+/// Fetch errors are left out because the results table already shows them in full.
 ///
 /// # Errors
 /// Returns an error if writing to `out` fails.
-pub fn display_details(results: &[FetchResult], out: &mut impl Write) -> std::io::Result<()> {
+pub fn display_details(
+    results: &[FetchResult],
+    verbose: bool,
+    out: &mut impl Write,
+) -> std::io::Result<()> {
     for result in results {
-        let fetch_output = result.raw_output.trim();
-        let rebase_error = match &result.rebase_status {
-            RebaseStatus::Failed(e) => e.trim(),
-            _ => "",
+        let changes = &result.bookmark_changes;
+        let shown = if verbose {
+            changes.len()
+        } else {
+            changes.len().min(MAX_BOOKMARK_CHANGES)
         };
-        if fetch_output.is_empty() && rebase_error.is_empty() {
+        let mut lines: Vec<String> = changes
+            .iter()
+            .take(shown)
+            .map(ToString::to_string)
+            .collect();
+        if shown < changes.len() {
+            let hidden = changes.len() - shown;
+            lines.push(format!("… and {hidden} more (use --verbose to show all)"));
+        }
+        if verbose {
+            lines.extend(result.raw_output.trim().lines().map(str::to_owned));
+            if let RebaseStatus::Failed(e) = &result.rebase_status {
+                lines.extend(e.trim().lines().map(str::to_owned));
+            }
+        }
+
+        if lines.is_empty() {
             continue;
         }
         writeln!(out, "\n{}:", result.label)?;
-        for line in fetch_output.lines().chain(rebase_error.lines()) {
+        for line in lines {
             writeln!(out, "  {line}")?;
         }
     }
@@ -1005,9 +1152,7 @@ pub fn run(config_path: &Path, opts: &FetchOptions, out: &mut impl Write) -> Res
         .iter()
         .any(|r| !matches!(r.rebase_status, RebaseStatus::Skipped));
     display_results(&results, show_rebase, use_color, out)?;
-    if opts.verbose {
-        display_details(&results, out)?;
-    }
+    display_details(&results, opts.verbose, out)?;
 
     check_failures(&results)
 }
@@ -1104,7 +1249,7 @@ mod tests {
     }
 
     impl CommandRunner for FakeRunner {
-        fn run_jj_fetch(&self, dir: &Path, remotes: &[String]) -> Result<FetchOutput> {
+        fn run_jj_fetch(&self, dir: &Path, remotes: &[String]) -> Result<String> {
             self.calls
                 .lock()
                 .unwrap()
@@ -1115,15 +1260,19 @@ mod tests {
             if self.fail_paths.iter().any(|p| p == dir) {
                 anyhow::bail!("simulated failure");
             }
-            let changed = self.changed_paths.iter().any(|p| p == dir);
-            Ok(FetchOutput {
-                changed,
-                raw_output: if changed {
-                    "Branch main moved".to_owned()
-                } else {
-                    String::new()
-                },
-            })
+            Ok(String::new())
+        }
+
+        fn run_jj_bookmarks(&self, dir: &Path) -> Result<Bookmarks> {
+            let fetched = self
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|call| matches!(call, Call::Fetch(path, _) if path == dir));
+            let moved = fetched && self.changed_paths.iter().any(|p| p == dir);
+            let target = if moved { "new" } else { "old" };
+            Ok(bookmarks(&[("main", "origin", target)]))
         }
 
         fn run_jj_rebase(&self, dir: &Path, onto: &str) -> Result<bool> {
@@ -1158,6 +1307,18 @@ mod tests {
                 .push(Call::Undo(dir.to_path_buf()));
             Ok(())
         }
+    }
+
+    fn bookmarks(entries: &[(&str, &str, &str)]) -> Bookmarks {
+        entries
+            .iter()
+            .map(|(name, remote, target)| {
+                (
+                    ((*name).to_owned(), (*remote).to_owned()),
+                    (*target).to_owned(),
+                )
+            })
+            .collect()
     }
 
     fn write_config(path: &Path, repos: &[&str]) {
@@ -1684,6 +1845,7 @@ remotes = ["*"]
             label: "repo".to_owned(),
             status: FetchStatus::TimedOut,
             raw_output: String::new(),
+            bookmark_changes: vec![],
             rebase_status: RebaseStatus::Skipped,
         }];
         let mut out = Vec::new();
@@ -1793,7 +1955,7 @@ remotes = ["*"]
     }
 
     impl CommandRunner for SlowRepoRunner {
-        fn run_jj_fetch(&self, dir: &Path, _: &[String]) -> Result<FetchOutput> {
+        fn run_jj_fetch(&self, dir: &Path, _: &[String]) -> Result<String> {
             let mut fetched = self.fetched.lock().unwrap();
             if dir == self.slow {
                 let (_guard, wait) = self
@@ -1806,10 +1968,10 @@ remotes = ["*"]
                 drop(fetched);
                 self.wake.notify_all();
             }
-            Ok(FetchOutput {
-                changed: false,
-                raw_output: String::new(),
-            })
+            Ok(String::new())
+        }
+        fn run_jj_bookmarks(&self, _: &Path) -> Result<Bookmarks> {
+            Ok(Bookmarks::new())
         }
         fn run_jj_rebase(&self, _: &Path, _: &str) -> Result<bool> {
             Ok(false)
@@ -1856,6 +2018,7 @@ remotes = ["*"]
             label: label.to_owned(),
             status: FetchStatus::Unchanged,
             raw_output: raw_output.to_owned(),
+            bookmark_changes: vec![],
             rebase_status,
         };
         let results = vec![
@@ -1867,11 +2030,73 @@ remotes = ["*"]
             result("quiet", "", RebaseStatus::Skipped),
         ];
         let mut out = Vec::new();
-        display_details(&results, &mut out).unwrap();
+        display_details(&results, true, &mut out).unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
             "\nloud:\n  bookmark: main\n  immutable\n"
         );
+
+        let mut out = Vec::new();
+        display_details(&results, false, &mut out).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "");
+    }
+
+    // --- bookmark change tests ---
+
+    #[test]
+    fn bookmark_changes_are_described() {
+        let before = bookmarks(&[
+            ("gone", "origin", "1111111111"),
+            ("main", "", "1111111111"),
+            ("main", "origin", "1111111111"),
+            ("mine", "", "1111111111"),
+            ("same", "origin", "1111111111"),
+        ]);
+        let after = bookmarks(&[
+            ("main", "", "2222222222"),
+            ("main", "origin", "2222222222"),
+            ("mine", "", "3333333333,4444444444"),
+            ("same", "origin", "1111111111"),
+            ("topic", "origin", "2222222222"),
+        ]);
+        let lines: Vec<String> = bookmark_changes(&before, &after)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        // Local "main" is missing because it only follows main@origin
+        assert_eq!(
+            lines,
+            [
+                "gone@origin: deleted (was 11111111)",
+                "main@origin: 11111111 → 22222222",
+                "mine: 11111111 → 33333333,44444444",
+                "topic@origin: new at 22222222",
+            ]
+        );
+    }
+
+    #[test]
+    fn long_list_of_bookmark_changes_is_cut_unless_verbose() {
+        let names: Vec<String> = (0..MAX_BOOKMARK_CHANGES + 2)
+            .map(|i| format!("b{i}"))
+            .collect();
+        let entries: Vec<_> = names.iter().map(|n| (n.as_str(), "origin", "1")).collect();
+        let results = [FetchResult {
+            path: PathBuf::from("/repo"),
+            label: "repo".to_owned(),
+            status: FetchStatus::Changed,
+            raw_output: String::new(),
+            bookmark_changes: bookmark_changes(&Bookmarks::new(), &bookmarks(&entries)),
+            rebase_status: RebaseStatus::Skipped,
+        }];
+        let render = |verbose| {
+            let mut out = Vec::new();
+            display_details(&results, verbose, &mut out).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        assert!(render(false).contains("… and 2 more"));
+        assert_eq!(render(false).matches("new at").count(), 10);
+        assert_eq!(render(true).matches("new at").count(), 12);
     }
 
     // --- exit status tests ---
@@ -1884,6 +2109,7 @@ remotes = ["*"]
                 label: "repo".to_owned(),
                 status,
                 raw_output: String::new(),
+                bookmark_changes: vec![],
                 rebase_status,
             }])
             .map_err(|e| e.to_string())
