@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `jgl list` prints all registered repositories
+- `jgl remove <path>` unregisters a repository, even if it no longer exists on disk
 
 ### Changed
 

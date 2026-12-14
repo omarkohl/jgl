@@ -41,6 +41,11 @@ pub enum Command {
     },
     /// List all registered repositories, one path per line
     List,
+    /// Remove a repository from the config (does not delete any files)
+    Remove {
+        /// Path to the jj repository; it does not have to exist anymore
+        path: String,
+    },
 }
 
 #[cfg(test)]

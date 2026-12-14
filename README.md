@@ -27,6 +27,7 @@ cargo build --release
 
 ```sh
 jgl add <path>    # register a jj repository
+jgl remove <path> # unregister a repository (keeps its files)
 jgl list          # list registered repositories
 jgl fetch         # run `jj git fetch` in all registered repos
 ```

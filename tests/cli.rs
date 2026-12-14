@@ -150,3 +150,23 @@ fn list_prints_one_path_per_line() {
     .unwrap();
     list().stdout("~/foo\n/bar\n");
 }
+
+#[cfg(unix)]
+#[test]
+fn remove_relative_path_updates_config() {
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(repo.join(".jj")).unwrap();
+    for cmd in ["add", "remove"] {
+        jgl_in(&repo, tmp.path())
+            .args([cmd, "."])
+            .assert()
+            .success();
+    }
+    jgl_in(&repo, tmp.path())
+        .arg("list")
+        .assert()
+        .success()
+        .stdout("");
+    assert!(repo.join(".jj").exists());
+}

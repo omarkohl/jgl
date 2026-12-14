@@ -37,6 +37,9 @@ pub fn run() -> Result<()> {
         Command::Completions { .. } => unreachable!(),
         Command::Add { path } => commands::add::run(&config_path, &path, &mut std::io::stdout()),
         Command::List => commands::list::run(&config_path, &mut std::io::stdout()),
+        Command::Remove { path } => {
+            commands::remove::run(&config_path, &path, &mut std::io::stdout())
+        }
         Command::Fetch {
             verbose,
             rebase,

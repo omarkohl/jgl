@@ -117,6 +117,32 @@ impl Config {
         });
         Ok(stored)
     }
+
+    /// Remove all entries that point to `path` and return them. The path does
+    /// not have to exist, so that deleted repos can be removed.
+    ///
+    /// # Errors
+    /// Returns an error if no entry points to `path`.
+    pub fn remove_repo(&mut self, path: &str) -> Result<Vec<Repo>> {
+        let target = identity(&absolute_path(&Self::resolve_path(path)?)?);
+
+        let mut kept = Vec::new();
+        let mut removed = Vec::new();
+        for repo in &self.repos {
+            let resolved = absolute_path(&Self::resolve_path(&repo.path)?)?;
+            if identity(&resolved) == target {
+                removed.push(repo.clone());
+            } else {
+                kept.push(repo.clone());
+            }
+        }
+
+        if removed.is_empty() {
+            anyhow::bail!("repository not registered: {path}");
+        }
+        self.repos = kept;
+        Ok(removed)
+    }
 }
 
 /// Make `path` absolute. Symlinks are kept unless the path contains `..`, which
@@ -125,10 +151,24 @@ fn absolute_path(path: &Path) -> Result<PathBuf> {
     let absolute = std::path::absolute(path)
         .with_context(|| format!("failed to make path absolute: {}", path.display()))?;
     if absolute.components().any(|c| c == Component::ParentDir) {
-        // A missing path is reported by the caller
-        return Ok(absolute.canonicalize().unwrap_or(absolute));
+        return Ok(absolute
+            .canonicalize()
+            .unwrap_or_else(|_| remove_parent_dirs(&absolute)));
     }
     Ok(absolute)
+}
+
+/// Remove `..` textually. Only for missing paths, which cannot be resolved.
+fn remove_parent_dirs(path: &Path) -> PathBuf {
+    let mut result = PathBuf::new();
+    for component in path.components() {
+        if component == Component::ParentDir {
+            result.pop();
+        } else {
+            result.push(component);
+        }
+    }
+    result
 }
 
 /// Path to compare repos by. Sees through symlinks if the path exists.
@@ -274,5 +314,38 @@ path = "/home/user/bar"
         config.add_repo(repo.to_str().unwrap()).unwrap();
         let err = config.add_repo(link.to_str().unwrap()).unwrap_err();
         assert!(err.to_string().contains("already registered"));
+    }
+
+    #[test]
+    fn remove_repo_that_no_longer_exists() {
+        let mut config = Config {
+            repos: ["/gone/a", "/gone/b"]
+                .map(|p| Repo { path: p.into() })
+                .to_vec(),
+            ..Default::default()
+        };
+        let removed = config.remove_repo("/gone/b/../a/").unwrap();
+        assert_eq!(removed[0].path, "/gone/a");
+        assert_eq!(config.repos.len(), 1);
+        assert_eq!(config.repos[0].path, "/gone/b");
+    }
+
+    #[test]
+    fn remove_repo_matches_tilde_entry() {
+        let home = std::env::var("HOME").unwrap();
+        let mut config = Config {
+            repos: vec![Repo {
+                path: "~/jgl-missing".into(),
+            }],
+            ..Default::default()
+        };
+        config.remove_repo(&format!("{home}/jgl-missing")).unwrap();
+        assert_eq!(config.repos, vec![]);
+    }
+
+    #[test]
+    fn remove_repo_not_registered_fails() {
+        let err = Config::default().remove_repo("/nope").unwrap_err();
+        assert!(err.to_string().contains("not registered"));
     }
 }
