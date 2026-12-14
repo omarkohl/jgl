@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `jgl list` prints all registered repositories
+
 ### Changed
 
 - `jgl fetch` starts the next repo as soon as one finishes, so a slow repo no longer delays the others

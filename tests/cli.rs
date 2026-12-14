@@ -129,3 +129,24 @@ fn fetch_accepts_opposing_flags() {
             .success();
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn list_prints_one_path_per_line() {
+    let tmp = TempDir::new().unwrap();
+    let list = || {
+        jgl_in(tmp.path(), tmp.path())
+            .arg("list")
+            .assert()
+            .success()
+    };
+    list().stdout("");
+
+    std::fs::create_dir_all(tmp.path().join("jgl")).unwrap();
+    std::fs::write(
+        tmp.path().join("jgl/config.toml"),
+        "[[repos]]\npath = \"~/foo\"\n[[repos]]\npath = \"/bar\"\n",
+    )
+    .unwrap();
+    list().stdout("~/foo\n/bar\n");
+}

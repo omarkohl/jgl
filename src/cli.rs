@@ -39,6 +39,8 @@ pub enum Command {
         #[arg(long)]
         idle_timeout: Option<u64>,
     },
+    /// List all registered repositories, one path per line
+    List,
 }
 
 #[cfg(test)]
