@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `jgl add` detects duplicates that are registered through a symlink
 - `jgl fetch` no longer panics in debug builds because of an invalid flag definition
 - `jgl fetch` reports changes in non-colocated repos instead of always `unchanged`
+- Align the `jgl fetch` table when repo names contain non-ASCII characters
 
 ## [1.3.0] - 2026-04-30
 

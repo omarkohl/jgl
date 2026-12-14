@@ -637,7 +637,7 @@ pub fn display_results(
 
     let label_width = sorted
         .iter()
-        .map(|r| r.label.len())
+        .map(|r| r.label.chars().count())
         .max()
         .unwrap_or(4)
         .max(4);
