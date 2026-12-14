@@ -60,6 +60,7 @@ pub fn run() -> Result<()> {
         Command::Fetch {
             targets,
             verbose,
+            remotes,
             rebase,
             no_rebase,
             rebase_onto,
@@ -79,6 +80,7 @@ pub fn run() -> Result<()> {
                 &commands::fetch::FetchOptions {
                     targets,
                     verbose,
+                    remotes,
                     rebase: flag_pair(rebase || rebase_onto.is_some(), no_rebase),
                     rebase_onto,
                     with_conflicts,

@@ -402,6 +402,8 @@ pub struct FetchOptions {
     /// Groups, paths or names of the repos to fetch; empty for all.
     pub targets: Vec<String>,
     pub verbose: bool,
+    /// Remotes to fetch from. Overrides the config of all repos if set.
+    pub remotes: Option<Vec<String>>,
     /// Overrides the config of all repos if set.
     pub rebase: Option<bool>,
     /// Revset to rebase onto. Overrides the config of all repos if set.
@@ -415,6 +417,7 @@ impl Default for FetchOptions {
         Self {
             targets: vec![],
             verbose: false,
+            remotes: None,
             rebase: None,
             rebase_onto: None,
             with_conflicts: false,
@@ -456,9 +459,10 @@ impl Job {
                 .or(global.rebase_onto.as_deref())
                 .unwrap_or(DEFAULT_REBASE_ONTO)
                 .to_owned(),
-            remotes: repo
+            remotes: opts
                 .remotes
                 .as_ref()
+                .or(repo.remotes.as_ref())
                 .or(global.remotes.as_ref())
                 .cloned()
                 .unwrap_or_default(),
@@ -1643,7 +1647,7 @@ mod tests {
     }
 
     #[test]
-    fn remotes_of_repo_override_global_remotes() {
+    fn remotes_precedence() {
         let tmp = TempDir::new().unwrap();
         let config_path = tmp.path().join("config.toml");
         std::fs::write(
@@ -1673,6 +1677,16 @@ remotes = ["*"]
                 runner.was_called(&Call::Fetch(path.into(), remotes)),
                 "unexpected remotes for {path}"
             );
+        }
+
+        let runner = FakeRunner::new();
+        let opts = FetchOptions {
+            remotes: Some(vec!["cli".to_owned()]),
+            ..Default::default()
+        };
+        run_with_results(&config_path, &runner, &opts, None).unwrap();
+        for path in ["/global", "/own", "/jj-default"] {
+            assert!(runner.was_called(&Call::Fetch(path.into(), vec!["cli".to_owned()])));
         }
     }
 

@@ -42,6 +42,10 @@ pub enum Command {
         /// Show full jj output for each repository
         #[arg(short, long)]
         verbose: bool,
+        /// Remote to fetch from: a name or a jj string pattern, `*` for all.
+        /// Can be repeated (overrides config)
+        #[arg(long = "remote", value_name = "REMOTE")]
+        remotes: Option<Vec<String>>,
         /// Rebase working-copy branch after each fetch (overrides config)
         #[arg(long, overrides_with = "no_rebase")]
         rebase: bool,

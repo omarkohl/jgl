@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Shell completions offer the names of registered repos (#4)
 - Set `rebase` per repo in the config to override the global setting (#8)
 - Choose the branch to rebase onto with `--rebase-onto` or `rebase_onto` in the config, globally or per repo (#6)
-- Fetch from several remotes with `remotes` in the config, globally or per repo (#7)
+- Fetch from several remotes with `--remote` or `remotes` in the config, globally or per repo (#7)
 - `jgl remove <path>` unregisters a repository, even if it no longer exists on disk
 
 ### Changed
