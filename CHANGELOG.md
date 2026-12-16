@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-16
+
 ### Added
 
 - Ignore repos with `jgl add --ignore <path>` or `ignore = true` in the config. All commands skip them and `jgl discover` does not offer them again
@@ -117,7 +119,8 @@ Version jump from v0.5.x to v1.3.0 to signal production readiness. v1.0.0 was sk
 - Automatic short labels for each repo (disambiguated by path suffix when names collide)
 - `--verbose` / `-v` flag on `jgl fetch` to show full jj output per repository
 
-[Unreleased]: https://github.com/omarkohl/jgl/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/omarkohl/jgl/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/omarkohl/jgl/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/omarkohl/jgl/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/omarkohl/jgl/compare/v0.5.1...v1.3.0
 [0.5.1]: https://github.com/omarkohl/jgl/compare/v0.5.0...v0.5.1
